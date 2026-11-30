@@ -1,0 +1,29 @@
+# ===== AI Agent 会话产物（绝不上传）=====
+.box-agent/
+.box-agent-scratch/
+
+# ===== Python 运行时与缓存 =====
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# ===== 本地数据与凭证（绝不上传）=====
+data/
+downloads/
+*.db
+*.db-wal
+*.db-shm
+*_session.json
+client_settings.json
+auth_history.md
+.env
+
+# ===== 编辑器与系统 =====
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
