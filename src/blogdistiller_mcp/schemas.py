@@ -29,6 +29,12 @@ class EnvironmentStatus(BaseModel):
     data_dir: str
     output_dir: str
     cached_articles_count: int
+    #: 上游引擎根目录（未探测到为空字符串）
+    repo_path: str = ""
+    #: 引擎不可用时的具体原因，便于 Agent 直接按提示修复
+    engine_error: str | None = None
+    #: 已加载的引擎模块数（engine_loaded=false 时通常为 0）
+    engine_modules: int = 0
 
 
 class PlatformMatrixResult(BaseModel):

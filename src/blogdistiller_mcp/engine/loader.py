@@ -18,10 +18,54 @@ from types import ModuleType
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from ..config import Settings
+from ..config import DEFAULT_UPSTREAM_DIR, Settings
 from ..logging_setup import suppress_stdout_to_stderr
 
 logger = logging.getLogger("blogdistiller.engine.loader")
+
+
+class _DisabledSohuCrypto(ModuleType):
+    """`app.cleaners.sohu_img_crypto` 缺失时的降级替身。
+
+    只提供单篇抓取链路真正用到的判定函数，且恒返回「未发现加密图」，
+    使缓存判定与正文还原都安全跳过，而不是抛属性错误。
+    """
+
+    def __init__(self) -> None:
+        super().__init__("blogdistiller.engine._disabled_sohu_crypto")
+
+    @staticmethod
+    def has_encrypted_image_urls(raw_html: str, images: list[str] | None = None) -> bool:
+        return False
+
+    @staticmethod
+    def restore_encrypted_image_urls(raw_html: str) -> str:
+        return raw_html
+
+
+def _make_disabled_sohu_crypto() -> ModuleType:
+    return _DisabledSohuCrypto()
+
+
+def _ensure_sohu_crypto_module() -> ModuleType:
+    """返回 `app.cleaners.sohu_img_crypto`；上游缺失时注册降级替身。
+
+    必须挂在真实包名下，这样上游 `html_cleaner` 的
+    `from app.cleaners.sohu_img_crypto import restore_encrypted_image_urls`
+    也能正常解析。
+    """
+    try:
+        return importlib.import_module("app.cleaners.sohu_img_crypto")
+    except ModuleNotFoundError:
+        pass
+    placeholder = _DisabledSohuCrypto()
+    placeholder.__name__ = "app.cleaners.sohu_img_crypto"
+    sys.modules.setdefault("app.cleaners.sohu_img_crypto", placeholder)
+    logger.warning(
+        "上游缺少 app.cleaners.sohu_img_crypto，搜狐号加密图还原已禁用"
+        "（不影响其它平台抓取）；如需该能力请使用完整上游仓库"
+    )
+    return placeholder
 
 
 class EngineLoader:
@@ -32,6 +76,8 @@ class EngineLoader:
         self._lock = threading.Lock()
         self._loaded = False
         self.modules: dict[str, ModuleType] = {}
+        #: 最近一次加载失败的原因（供 list_platforms 暴露给 Agent 排错）
+        self.last_error: str | None = None
 
     # ------------------------------------------------------------------
     @property
@@ -49,7 +95,7 @@ class EngineLoader:
         if repo is None:
             raise ToolError(
                 "未找到博萃上游引擎：请设置环境变量 BLOGDISTILLER_REPO_PATH 指向包含 backend/app 的博萃源码仓库"
-                "（默认探测 E:\\Tools\\Web\\下载各个平台）"
+                f"，或把上游仓库克隆到默认位置 {DEFAULT_UPSTREAM_DIR}"
             )
         backend = Path(repo) / "backend"
         if not (backend / "app" / "models.py").is_file():
@@ -89,67 +135,79 @@ class EngineLoader:
         with self._lock:
             if self._loaded:
                 return self.modules
-            s = self.settings
-            with suppress_stdout_to_stderr():
-                self._inject_repo_path()
+            try:
+                return self._load_locked()
+            except Exception as exc:  # noqa: BLE001 - 记录原因后原样抛出
+                self.last_error = str(exc)
+                raise
 
-                # 1. 确保目录存在且可写
-                s.data_dir.mkdir(parents=True, exist_ok=True)
-                s.output_dir.mkdir(parents=True, exist_ok=True)
+    def _load_locked(self) -> dict[str, ModuleType]:
+        s = self.settings
+        with suppress_stdout_to_stderr():
+            self._inject_repo_path()
 
-                # 2. 先仅导入 app.config，立即覆盖 OUTPUT_DIR
-                config = importlib.import_module("app.config")
-                config.OUTPUT_DIR = s.output_dir
+            # 1. 确保目录存在且可写
+            s.data_dir.mkdir(parents=True, exist_ok=True)
+            s.output_dir.mkdir(parents=True, exist_ok=True)
 
-                # 3. 导入缓存模块（其 import 期即执行 init_db()），重绑后重新 init
-                cache = importlib.import_module("app.core.cache")
-                if s.data_dir != cache.CACHE_DIR:
-                    cache.CACHE_DIR = s.data_dir
-                    cache.DB_PATH = s.data_dir / "article_cache.db"
-                    cache.init_db()
+            # 2. 先仅导入 app.config，立即覆盖 OUTPUT_DIR
+            config = importlib.import_module("app.config")
+            config.OUTPUT_DIR = s.output_dir
 
-                # 4. 鉴权模块路径重绑
-                zhihu_auth = importlib.import_module("app.core.zhihu_auth")
-                zhihu_auth.DATA_DIR = s.data_dir
-                zhihu_auth.SESSION_FILE = s.data_dir / "zhihu_session.json"
-                weibo_auth = importlib.import_module("app.core.weibo_auth")
-                weibo_auth.DATA_DIR = s.data_dir
-                weibo_auth.WEIBO_AUTH_FILE = s.data_dir / "weibo_session.json"
-                wechat_auth = importlib.import_module("app.core.wechat_auth")
-                wechat_auth.DATA_DIR = s.data_dir
-                wechat_auth.WECHAT_SESSION_FILE = s.data_dir / "wechat_session.json"
+            # 3. 导入缓存模块（其 import 期即执行 init_db()），重绑后重新 init
+            cache = importlib.import_module("app.core.cache")
+            if s.data_dir != cache.CACHE_DIR:
+                cache.CACHE_DIR = s.data_dir
+                cache.DB_PATH = s.data_dir / "article_cache.db"
+                cache.init_db()
 
-                # 5. 最后导入 task_manager 并显式同步（防值绑定漂移）
-                task_manager_mod = importlib.import_module("app.task_manager")
-                task_manager_mod.OUTPUT_DIR = s.output_dir
-                task_manager_mod.task_manager._snap_dir = s.data_dir / "resume"
+            # 4. 鉴权模块路径重绑
+            zhihu_auth = importlib.import_module("app.core.zhihu_auth")
+            zhihu_auth.DATA_DIR = s.data_dir
+            zhihu_auth.SESSION_FILE = s.data_dir / "zhihu_session.json"
+            weibo_auth = importlib.import_module("app.core.weibo_auth")
+            weibo_auth.DATA_DIR = s.data_dir
+            weibo_auth.WEIBO_AUTH_FILE = s.data_dir / "weibo_session.json"
+            wechat_auth = importlib.import_module("app.core.wechat_auth")
+            wechat_auth.DATA_DIR = s.data_dir
+            wechat_auth.WECHAT_SESSION_FILE = s.data_dir / "wechat_session.json"
 
-                models = importlib.import_module("app.models")
-                cleaners = importlib.import_module("app.cleaners.html_cleaner")
-                sohu_crypto = importlib.import_module("app.cleaners.sohu_img_crypto")
-                custom_urls = importlib.import_module("app.scrapers.custom_urls")
+            # 5. 最后导入 task_manager 并显式同步（防值绑定漂移）
+            task_manager_mod = importlib.import_module("app.task_manager")
+            task_manager_mod.OUTPUT_DIR = s.output_dir
+            task_manager_mod.task_manager._snap_dir = s.data_dir / "resume"
 
-                self.modules = {
-                    "config": config,
-                    "cache": cache,
-                    "zhihu_auth": zhihu_auth,
-                    "weibo_auth": weibo_auth,
-                    "wechat_auth": wechat_auth,
-                    "task_manager": task_manager_mod,
-                    "models": models,
-                    "html_cleaner": cleaners,
-                    "sohu_img_crypto": sohu_crypto,
-                    "custom_urls": custom_urls,
-                }
+            models = importlib.import_module("app.models")
+            # 搜狐加密图还原是可选增强：公开上游仓库可能不含该模块。
+            # 先把降级替身注册进 sys.modules，保证 app.cleaners.html_cleaner
+            # 里的 `from app.cleaners.sohu_img_crypto import ...` 也能成功导入，
+            # 缺失时降级为「不还原」，绝不让整个引擎加载失败。
+            sohu_crypto = _ensure_sohu_crypto_module()
+            cleaners = importlib.import_module("app.cleaners.html_cleaner")
+            custom_urls = importlib.import_module("app.scrapers.custom_urls")
 
-                # 微信相对路径兜底守卫（lifespan 单次、并发开始前）
-                self._guard_wechat_relative_paths()
+            self.modules = {
+                "config": config,
+                "cache": cache,
+                "zhihu_auth": zhihu_auth,
+                "weibo_auth": weibo_auth,
+                "wechat_auth": wechat_auth,
+                "task_manager": task_manager_mod,
+                "models": models,
+                "html_cleaner": cleaners,
+                "sohu_img_crypto": sohu_crypto,
+                "custom_urls": custom_urls,
+            }
 
-                self._loaded = True
-                logger.info(
-                    "上游引擎加载完成：data_dir=%s output_dir=%s", s.data_dir, s.output_dir
-                )
-            return self.modules
+            # 微信相对路径兜底守卫（lifespan 单次、并发开始前）
+            self._guard_wechat_relative_paths()
+
+            self._loaded = True
+            self.last_error = None
+            logger.info(
+                "上游引擎加载完成：data_dir=%s output_dir=%s", s.data_dir, s.output_dir
+            )
+        return self.modules
 
     def module(self, key: str) -> ModuleType:
         if not self._loaded:

@@ -7,6 +7,20 @@ description: 博萃（BlogDistiller）多平台博文抓取与归档最佳工作
 
 配合 `blogdistiller-mcp` 的 10 个工具使用。核心原则：**先目录后正文、先缓存后网络、长任务走异步、凭据零回显**。
 
+## 前置检查（每次会话开始先做一次）
+
+调 `list_platforms`，**只看 `environment.engine_loaded`**，不要看平台数量：
+
+- `engine_loaded=true` → 直接开工。
+- `engine_loaded=false` → 抓取功能不可用，按 `environment.engine_error` 修复后再继续：
+  - 报「未找到博萃上游引擎」或「缺少 backend/app/models.py」：上游引擎没装或路径不对。
+    装到默认位置即可零配置识别：
+    `git clone https://github.com/yibeigen/wechat-article-exporter.git ~/.blogdistiller/upstream`
+    装在别处则在客户端配置里设 `BLOGDISTILLER_REPO_PATH` 指向该仓库根目录。
+  - 修完重新调 `list_platforms` 确认 `engine_loaded=true`，再执行用户任务。
+- 注意：`platforms` 列表是静态能力表，引擎没装也会返回 12 个平台，
+  用平台数量判断可用性会误判成「装好了」。
+
 ## 决策规则
 
 1. **单篇文章** → 直接 `fetch_article(url)`。

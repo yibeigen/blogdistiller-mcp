@@ -27,3 +27,6 @@ auth_history.md
 .vscode/
 .DS_Store
 Thumbs.db
+
+# ===== 官网工程（本地构建 + SSH 部署，不入库）=====
+website/

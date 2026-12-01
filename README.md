@@ -6,7 +6,7 @@
 
 - **上游核心引擎**：[wechat-article-exporter](https://github.com/yibeigen/wechat-article-exporter)（BlogDistiller · 博萃）
 - **原作者 / 公众号**：艺杯羹 (Yibeigen) · 微信搜索【艺杯羹】
-- **协议**：CC BY-NC-SA 4.0（与上游一致，禁止商业营利用途）
+- **协议**：[MIT](LICENSE)
 - **SDK 基准**：`mcp>=2.3.0,<3.0.0` · Python `>=3.10`
 - **开发规格**：见 [DEVELOPMENT_SPEC.md](DEVELOPMENT_SPEC.md)
 
@@ -38,24 +38,111 @@
 
 ## 安装
 
+### 方式一：交给 Agent 一句话装好（推荐）
+
+把下面这段整段复制给 WorkBuddy、Trae、Qoder、Cherry Studio 等支持 MCP 的客户端。
+**不需要填任何路径**，安装位置由 Agent 和 uv 自己决定：
+
+```text
+请帮我在本机装好「博萃 BlogDistiller」MCP，并接进你所在的客户端。
+
+我不懂技术细节，也不要问我项目该装到哪个目录——
+你自己选一个合适的位置装好就行。
+
+1. 确认本机有 Python 3.10+ 和 uv。缺的话先告诉我怎么装。
+2. 装 MCP 本体（它只是外壳，真正抓取靠第 3 步的上游引擎）：
+   uv tool install --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
+   如果 git 拉取失败，改成：git clone 后 uv tool install --from . blogdistiller-mcp
+3. 装上游引擎（必须，否则只能空转、抓不到任何文章）：
+   git clone https://github.com/yibeigen/wechat-article-exporter.git ~/.blogdistiller/upstream
+   装到上面这个固定位置就不用配任何环境变量，MCP 会自动探测到。
+   如果你想放到别处，就在第 4 步的配置里加
+   "env": { "BLOGDISTILLER_REPO_PATH": "<你放上游仓库的绝对路径>" }
+4. 把这段配置写进我的客户端（路径无需修改）：
+   {
+     "mcpServers": {
+       "blogdistiller": {
+         "command": "uv",
+         "args": ["tool", "run", "blogdistiller-mcp"]
+       }
+     }
+   }
+5. 重启客户端，然后调用 list_platforms，检查返回里的 environment：
+   - engine_loaded 必须是 true（false 就说明第 3 步没装对，
+     把 environment.engine_error 原文贴给我，照着修）
+   - platforms 数量是 12
+   只看平台数量不算安装成功——平台清单是静态表，引擎没装也会返回 12 个。
+6. 再真实抓一篇验证：
+   fetch_article {"url": "https://www.cnblogs.com/"}
+   能返回正文才算真的装好。
+
+注意：不要用 --host 0.0.0.0；不要把 Cookie / 口令贴进对话。
+```
+
+装好之后直接下达任务即可：
+
+```text
+用博萃 MCP 把知乎博主「xxx」的全部文章导出成 Markdown，
+先告诉我一共多少篇，我确认后再开始。
+```
+
+完整的客户端入口、排错 Prompt 与边界说明见网站「交给 Agent」页（路径 `/agent`）。
+
+### 方式二：手动安装
+
 ```bash
-# 源码目录安装（推荐 uv）
+# 1) MCP 本体
+uv tool install --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
+
+# 2) 上游引擎（必须：MCP 只是封装，抓取能力来自这里）
+git clone https://github.com/yibeigen/wechat-article-exporter.git ~/.blogdistiller/upstream
+
+# 验证：能打印 help 只说明外壳装好了，真实可用性看下面「自检」
+uv tool run blogdistiller-mcp --help
+
+# 可选：知乎 / 百家号 / 51CTO / 掘金的浏览器兜底
+uv tool run --from blogdistiller-mcp playwright install chromium
+```
+
+从源码目录安装（开发用）：
+
+```bash
 git clone https://github.com/yibeigen/blogdistiller-mcp.git
 cd blogdistiller-mcp
 uv sync
-
-# 需要知乎/百家号/51CTO/掘金的浏览器兜底时安装 Chromium
-uv run playwright install chromium
+uv run blogdistiller-mcp --help
 ```
 
-**上游引擎**：本 MCP 通过延迟导入复用博萃源码仓库（零代码拷贝）。默认自动探测
-`E:\Tools\Web\下载各个平台`，也可用环境变量 `BLOGDISTILLER_REPO_PATH` 显式指定。
+**为什么配置里没有路径**：`uv tool run` 按工具名查找已安装的包，不依赖 PATH，
+所以 Windows / macOS / Linux 用同一段 `mcp.json`。
+
+**上游引擎**：本 MCP 通过延迟导入复用博萃源码仓库（零代码拷贝）。默认按顺序探测：
+`~/.blogdistiller/upstream` → `~/blogdistiller-upstream` / `~/wechat-article-exporter`
+等常见目录 → 作者本机历史路径。放到约定位置即可零配置；
+要与桌面端共享登录态与缓存时，再加环境变量 `BLOGDISTILLER_REPO_PATH`。
+
+### 安装自检（必做）
+
+`list_platforms` 返回的平台清单是**静态能力表**，引擎没装也会返回 12 个平台。
+判断是否真装好，看返回里的 `environment`：
+
+| 字段 | 期望 | 不达标说明 |
+| :--- | :--- | :--- |
+| `engine_loaded` | `true` | `false` 表示上游引擎未就绪，照 `engine_error` 修复 |
+| `engine_modules` | 约 `10` | `0` 表示未加载任何引擎模块 |
+| `repo_path` | 实际上游目录 | 空字符串表示没探测到上游仓库 |
+| `engine_error` | `null` | 非空即为具体失败原因 |
+
+最后用真实抓取收尾：`fetch_article {"url": "https://www.cnblogs.com/"}` 返回正文才算通过。
+
+**项目仓库**：<https://github.com/yibeigen/blogdistiller-mcp>
+**上游引擎**：<https://github.com/yibeigen/wechat-article-exporter>
 
 ## 配置（环境变量）
 
 | 变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `BLOGDISTILLER_REPO_PATH` | 自动探测 | 博萃源码仓库根目录（含 `backend/app`） |
+| `BLOGDISTILLER_REPO_PATH` | 自动探测（优先 `~/.blogdistiller/upstream`） | 博萃源码仓库根目录（含 `backend/app`） |
 | `BLOGDISTILLER_DATA_DIR` | `<REPO>/data` 或 `~/.blogdistiller/data` | 缓存库与登录态；与桌面端指向同一目录即可共享 |
 | `BLOGDISTILLER_OUTPUT_DIR` | `~/Downloads/BlogDistiller-MCP` | 导出默认落盘目录 |
 | `BLOGDISTILLER_ALLOWED_OUTPUT_ROOTS` | 输出目录 + `~/Downloads` | 文件写入白名单（系统路径分隔符分隔） |
@@ -73,8 +160,8 @@ uv run playwright install chromium
 # 1. 默认 stdio（供 WorkBuddy / Trae / Qoder / Cherry Studio / Claude / Cursor 等拉起）
 blogdistiller-mcp
 
-# 2. 指定上游仓库与共享数据目录
-blogdistiller-mcp --repo-path "E:\Tools\Web\下载各个平台" --data-dir "E:\Tools\Web\下载各个平台\data"
+# 2. 指定上游仓库与共享数据目录（换成你的实际路径）
+blogdistiller-mcp --repo-path "<博萃源码目录>" --data-dir "<博萃源码目录>/data"
 
 # 3. Streamable HTTP（供 Dify / FastGPT 接入；默认仅绑定 127.0.0.1:8765）
 blogdistiller-mcp --transport streamable-http --host 127.0.0.1 --port 8765
@@ -93,22 +180,13 @@ blogdistiller-mcp --transport streamable-http --host 127.0.0.1 --port 8765
   "mcpServers": {
     "blogdistiller": {
       "command": "uv",
-      "args": [
-        "--directory",
-        "E:\\Tools\\MCP\\博萃MCP",
-        "run",
-        "blogdistiller-mcp"
-      ],
-      "env": {
-        "BLOGDISTILLER_REPO_PATH": "E:\\Tools\\Web\\下载各个平台",
-        "BLOGDISTILLER_DATA_DIR": "E:\\Tools\\Web\\下载各个平台\\data"
-      }
+      "args": ["tool", "run", "blogdistiller-mcp"]
     }
   }
 }
 ```
 
-> 路径按你的实际安装位置修改。也可把 `command` 直接指向 `.venv\Scripts\blogdistiller-mcp.exe`（无需 uv）。
+> 不用改任何路径。`uv tool run` 按工具名查找已安装的包，跨平台通用。若要与博萃桌面端共享登录态与缓存，再加 `"env": { "BLOGDISTILLER_REPO_PATH": "<博萃源码目录>" }`。
 
 ### 各客户端配置入口
 
@@ -116,10 +194,10 @@ blogdistiller-mcp --transport streamable-http --host 127.0.0.1 --port 8765
 | :--- | :--- | :--- |
 | **WorkBuddy**（腾讯） | 设置 → MCP / 技能管理 | 支持 MCP + Skills；本仓库 `skills/blogdistiller/SKILL.md` 可直接导入为技能（兼容 OpenClaw Skill 生态），MCP + Skill 组合调用成功率更高 |
 | **Trae**（字节） | 头像 → 设置 → MCP → 手动添加 | 粘贴上面 JSON；项目级配置放 `.trae/mcp.json`，需在设置中启用项目级 MCP |
-| **Qoder**（阿里） | 设置 → MCP 面板 → 添加服务器 | 粘贴 JSON；CLI 用户：`qoder mcp add blogdistiller -- uv --directory "E:\Tools\MCP\博萃MCP" run blogdistiller-mcp` |
+| **Qoder**（阿里） | 设置 → MCP 面板 → 添加服务器 | 粘贴 JSON；CLI 用户：`qoder mcp add blogdistiller -- uv tool run blogdistiller-mcp` |
 | **Cherry Studio** | 设置 → MCP 服务器 → 添加 | 粘贴 JSON，类型选 stdio |
 | **Claude Desktop / Cursor / Windsurf / Cline** | 各自 mcp.json / MCP 设置 | 同一段 JSON 通用 |
-| **Claude Code** | 命令行一键注册 | `claude mcp add blogdistiller -- uv --directory "E:\Tools\MCP\博萃MCP" run blogdistiller-mcp` |
+| **Claude Code** | 命令行一键注册 | `claude mcp add blogdistiller -- uv tool run blogdistiller-mcp` |
 
 > 提示：MCP 工具调用需处于智能体 / Agent 模式（纯问答模式不会调用工具）。
 
@@ -169,6 +247,10 @@ uv run pytest -m live             # 真实联网冒烟（CSDN/掘金/博客园�
 
 ## 许可与署名
 
-本项目遵循 **CC BY-NC-SA 4.0**。上游引擎版权归 **艺杯羹 (Yibeigen)** 所有，
-原仓库 <https://github.com/yibeigen/wechat-article-exporter>。
-抓取内容知识产权归原作者及原发布平台所有，仅供个人离线学习与学术交流，严禁商业用途。
+本项目采用 **MIT** 协议，允许自由使用、修改、分发与商业集成。
+
+Copyright (c) 2026 艺杯羹 (Yibeigen) · 微信公众号【艺杯羹】
+上游引擎 <https://github.com/yibeigen/wechat-article-exporter> 同为本人作品。
+
+> **关于抓取内容**：软件本身是 MIT，但抓取到的文章著作权仍归原平台与原作者。
+> 请遵守各平台服务协议、合理控制抓取频率，不要用本工具做侵权分发。

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "BlogDistiller (博萃) MCP Server — 本地优先 11+ 主流中文平台博文抓取、清洗与多格式导出"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "CC-BY-NC-SA-4.0" }
+license = { text = "MIT" }
 authors = [{ name = "艺杯羹 (Yibeigen)" }]
 dependencies = [
     "mcp>=2.3.0,<3.0.0",

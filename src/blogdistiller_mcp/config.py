@@ -11,10 +11,62 @@ from pathlib import Path
 
 ENV_PREFIX = "BLOGDISTILLER_"
 
-#: 默认兼容探测的上游源码仓库候选（规格书 1.2 / 3）
-_DEFAULT_REPO_CANDIDATES = (
+#: 上游引擎的约定安装位置（跨平台）。一键安装时把仓库克隆到这里即可零配置运行。
+DEFAULT_UPSTREAM_DIR = Path.home() / ".blogdistiller" / "upstream"
+
+#: 作者本机早期使用的仓库位置；仅在确实存在时生效，不作为必需依赖。
+#: 可用环境变量 BLOGDISTILLER_EXTRA_REPO_CANDIDATES（os.pathsep 分隔）追加自定义位置。
+_LEGACY_REPO_CANDIDATES = (
     r"E:\Tools\Web\下载各个平台",
 )
+
+#: 探测时依次尝试的目录名（在 HOME 及其常用子目录下）
+_UPSTREAM_DIR_NAMES = (
+    "blogdistiller-upstream",
+    "wechat-article-exporter",
+    "blogdistiller",
+)
+
+_UPSTREAM_SEARCH_ROOTS = (
+    Path.home(),
+    Path.home() / "Documents",
+    Path.home() / "Downloads",
+    Path.home() / "repos",
+    Path.home() / "code",
+)
+
+
+def _is_upstream_repo(path: Path | None) -> bool:
+    """目录是否为可用的上游仓库根（需含 backend/app/models.py）。"""
+    if path is None:
+        return False
+    try:
+        return (path / "backend" / "app" / "models.py").is_file()
+    except OSError:
+        return False
+
+
+def _repo_candidates() -> list[Path]:
+    """按优先级产出候选路径：约定位置 > 用户自定义 > HOME 常见目录 > 作者本机历史路径。"""
+    candidates: list[Path] = [DEFAULT_UPSTREAM_DIR]
+    extra_raw = os.environ.get(ENV_PREFIX + "EXTRA_REPO_CANDIDATES", "").strip()
+    for piece in extra_raw.split(os.pathsep):
+        if piece.strip():
+            candidates.append(Path(piece.strip()).expanduser())
+    for root in _UPSTREAM_SEARCH_ROOTS:
+        for name in _UPSTREAM_DIR_NAMES:
+            candidates.append(root / name)
+    for legacy in _LEGACY_REPO_CANDIDATES:
+        candidates.append(Path(legacy))
+    # 去重但保持顺序
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for item in candidates:
+        key = str(item)
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique
 
 
 def _env_path(name: str) -> Path | None:
@@ -69,10 +121,9 @@ def detect_repo_path() -> Path | None:
             return None
     except (ImportError, ValueError):
         pass
-    for cand in _DEFAULT_REPO_CANDIDATES:
-        p = Path(cand)
-        if (p / "backend" / "app" / "models.py").is_file():
-            return p
+    for cand in _repo_candidates():
+        if _is_upstream_repo(cand):
+            return cand
     return None
 
 

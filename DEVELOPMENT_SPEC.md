@@ -5,7 +5,7 @@
 > **上游核心引擎参考仓库**：`E:\Tools\Web\下载各个平台`（BlogDistiller · 博萃 v1.4.0）  
 > **适用对象**：接手本项目的 AI Coding Agent 与后端工程师  
 > **协议与 SDK 基准**：Model Context Protocol Python SDK `mcp>=2.3.0,<3.0.0`（已按官方 `mcp==2.3.0` 实测校验），Python `>=3.10`  
-> **开源协议与署名**：遵循上游项目 `CC BY-NC-SA 4.0` 协议，保留原作者「艺杯羹 (Yibeigen)」与原仓库 `https://github.com/yibeigen/wechat-article-exporter` 署名信息。
+> **开源协议与署名**：本项目采用 MIT 协议。上游引擎与原项目同属「艺杯羹 (Yibeigen)」，原仓库 `https://github.com/yibeigen/wechat-article-exporter`。
 
 ---
 
@@ -186,7 +186,7 @@ e:\Tools\MCP\博萃MCP\
 ├── pyproject.toml                       # 项目元数据、依赖声明与 CLI 入口点 blogdistiller-mcp
 ├── README.md                            # 安装、配置与主流客户端接入指南
 ├── DEVELOPMENT_SPEC.md                  # 本开发规格说明书
-├── LICENSE                              # CC BY-NC-SA 4.0（与上游保持一致）
+├── LICENSE                              # MIT
 ├── skills/
 │   └── blogdistiller/
 │       └── SKILL.md                     # 配套 Companion Skill（教 Agent 最佳调用工作流）
@@ -685,7 +685,7 @@ version = "0.1.0"
 description = "BlogDistiller (博萃) MCP Server — 本地优先 11+ 主流中文平台博文抓取、清洗与多格式导出"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "CC-BY-NC-SA-4.0" }
+license = { text = "MIT" }
 authors = [{ name = "艺杯羹 (Yibeigen)" }]
 dependencies = [
     "mcp>=2.3.0,<3.0.0",
