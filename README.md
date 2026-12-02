@@ -49,7 +49,14 @@
 我不懂技术细节，也不要问我项目该装到哪个目录——
 你自己选一个合适的位置装好就行。
 
-1. 确认本机有 Python 3.10+ 和 uv。缺的话先告诉我怎么装。
+1. 检查环境：Python 3.10+ 和 uv（uv --version）。
+   缺什么就自动装什么，装完自行验证后继续，不要停下来问我：
+   - 缺 uv（Windows）：powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+     官方脚本下载失败就用：py -3 -m pip install uv
+   - 缺 uv（macOS/Linux）：curl -LsSf https://astral.sh/uv/install.sh | sh
+   - 缺 Python 3.10+：uv python install 3.12（uv 会自行管理，无需系统安装）
+   装完 uv 后新开终端或刷新 PATH 再验证 uv --version。
+   只有两种方式都失败时，才把完整报错贴给我。
 2. 装 MCP 本体（它只是外壳，真正抓取靠第 3 步的上游引擎）：
    uv tool install --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
    如果 git 拉取失败，改成：git clone 后 uv tool install --from . blogdistiller-mcp
