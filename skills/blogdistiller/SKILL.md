@@ -73,6 +73,12 @@ description: 博萃（BlogDistiller）多平台博文抓取与归档最佳工作
 
 ## 错误处理
 
+- **MCP 本身连不上 / 工具列表为空 / 报 "not found in the package registry"**（此时调不到任何工具）：
+  引导用户在终端跑 `blogdistiller-mcp doctor --json`（uv tool run 报错就用 exe 绝对路径
+  `%USERPROFILE%\.local\bin\blogdistiller-mcp.exe doctor --json`），把输出贴回对话；
+  按输出里的 `suggested_mcp_config`（exe 绝对路径）改客户端配置，完全退出客户端重开。
+  该报错通常是安装/运行分属不同账户上下文导致 uv 看不见已安装工具，**不是 uv 设计缺陷**，
+  不要让用户反复重试 `uv tool run`。
 - 工具返回 `isError=true` 时读取中文错误说明与修复建议，按建议行动（同步登录态/换链接/稍后重试）。
 - CSDN 521 / 知乎风控：提示稍后重试或同步登录态；不要高频重试轰炸平台。
 - 导出任务卡住：`control_export_task(action="list_active")` 查看；异常中断后

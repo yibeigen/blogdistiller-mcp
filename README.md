@@ -67,10 +67,13 @@
        }
      }
    }
-5. 重启客户端，然后调用 list_platforms，检查返回里的 environment：
-   - engine_loaded 必须是 true（false 就说明第 3 步没装对，
-     把 environment.engine_error 原文贴给我，照着修）
-   - platforms 数量是 12
+5. 跑一条自检命令，把输出原样贴给我：
+   uv tool run blogdistiller-mcp doctor --json
+   （uv tool run 报错就改用已安装 exe 的绝对路径：
+   Windows 默认 %USERPROFILE%\.local\bin\blogdistiller-mcp.exe doctor --json）
+   看输出里的 engine.engine_loaded：
+   - 必须是 true（false 说明第 3 步没装对，把 engine.engine_error 原文贴给我，照着修）
+   - 输出里的 suggested_mcp_config 就是兜底配置：客户端连不上时直接粘它
    只看平台数量不算安装成功——平台清单是静态表，引擎没装也会返回 12 个。
 6. 再真实抓一篇验证：
    fetch_article {"url": "https://www.cnblogs.com/"}
@@ -122,6 +125,16 @@ uv run blogdistiller-mcp --help
 要与桌面端共享登录态与缓存时，再加环境变量 `BLOGDISTILLER_REPO_PATH`。
 
 ### 安装自检（必做）
+
+一条命令输出全部安装状态（外壳 / uv 可见性 / 引擎 / 兜底配置）：
+
+```bash
+uv tool run blogdistiller-mcp doctor          # 人类可读
+uv tool run blogdistiller-mcp doctor --json   # 给 Agent 判定；退出码 0=就绪 1=引擎未就绪
+```
+
+`uv tool run` 报错（如 "not found in the package registry"）时，改用已安装 exe 的绝对路径：
+`%USERPROFILE%\.local\bin\blogdistiller-mcp.exe doctor --json`。
 
 `list_platforms` 返回的平台清单是**静态能力表**，引擎没装也会返回 12 个平台。
 判断是否真装好，看返回里的 `environment`：
@@ -204,6 +217,32 @@ blogdistiller-mcp --transport streamable-http --host 127.0.0.1 --port 8765
 ### Streamable HTTP 客户端（Dify / FastGPT / 自定义 Client）
 
 - Endpoint：`http://127.0.0.1:8765/mcp`
+
+### 连不上 / 报 "not found in the package registry" 怎么办
+
+这个报错的含义是：**执行命令的那个 uv 进程在自己的工具目录里找不到已安装的工具**，
+于是退回 PyPI 查询（本包只发布在 GitHub，不在 PyPI）。常见原因是安装和运行发生在
+不同 Windows 账户 / 提权上下文（uv 工具目录按用户隔离），或 `UV_TOOL_DIR` 被改过。
+**这不是 uv 的设计缺陷**：官方文档明确 "If a tool is already installed, uv tool run
+will use the installed version"。
+
+按此顺序处理，不要反复重试同一条命令：
+
+1. 在**报错的同一个终端**跑 `uv --version && uv tool list && uv tool dir`，确认当前上下文能否看见安装；
+   `tool list` 里没有就用当前账户重装一次。
+2. 跑 `blogdistiller-mcp doctor --json`（用 exe 绝对路径），它直接输出
+   `suggested_mcp_config`——**exe 绝对路径配置**，绕开 uv 进程的一切环境差异：
+   ```json
+   {
+     "mcpServers": {
+       "blogdistiller": {
+         "command": "C:\\Users\\<你的用户名>\\.local\\bin\\blogdistiller-mcp.exe",
+         "args": []
+       }
+     }
+   }
+   ```
+3. 完全退出客户端再重新打开（不是刷新窗口），然后按「安装自检」验收。
 
 ## 11 个核心工具
 

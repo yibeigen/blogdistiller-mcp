@@ -28,7 +28,13 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = _parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    # doctor 子命令：不启动 server，体检后按退出码返回（0=就绪 1=引擎未就绪 2=异常）
+    if raw and raw[0] == "doctor":
+        from .doctor import run_doctor
+
+        sys.exit(run_doctor(raw[1:]))
+    args = _parse_args(raw)
 
     # CLI 参数注入环境变量（Settings.from_env 统一解析）
     if args.repo_path:
