@@ -260,7 +260,7 @@ will use the installed version"。
 「安装成功但没有 doctor」的假象。这不是安装包本身的问题。
 
 ```bash
-uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.0-py3-none-any.whl" blogdistiller-mcp
+uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.1-py3-none-any.whl" blogdistiller-mcp
 ```
 
 - `--refresh` 强制重新下载并刷新缓存，`--reinstall` 覆盖旧安装；

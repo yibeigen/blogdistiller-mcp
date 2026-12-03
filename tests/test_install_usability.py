@@ -67,6 +67,10 @@ def test_detect_repo_path_returns_none_without_any_repo(tmp_path, monkeypatch):
 
 def test_extra_repo_candidates_env_is_honoured(tmp_path, monkeypatch):
     custom = _make_fake_repo(tmp_path / "custom-upstream")
+    # 隔离真实机器上可能存在的约定位置仓库（探测优先级：约定位置 > EXTRA）
+    monkeypatch.setattr(config_mod, "DEFAULT_UPSTREAM_DIR", tmp_path / "no-default")
+    monkeypatch.setattr(config_mod, "_LEGACY_REPO_CANDIDATES", ())
+    monkeypatch.setattr(config_mod, "_UPSTREAM_SEARCH_ROOTS", ())
     monkeypatch.setenv("BLOGDISTILLER_EXTRA_REPO_CANDIDATES", str(custom))
     monkeypatch.delenv("BLOGDISTILLER_REPO_PATH", raising=False)
 
