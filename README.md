@@ -58,8 +58,10 @@
    装完 uv 后新开终端或刷新 PATH 再验证 uv --version。
    只有两种方式都失败时，才把完整报错贴给我。
 2. 装 MCP 本体（它只是外壳，真正抓取靠第 3 步的上游引擎）：
-   uv tool install --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
-   如果 git 拉取失败，改成：git clone 后 uv tool install --from . blogdistiller-mcp
+   uv tool install --reinstall --refresh --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
+   （--reinstall --refresh 必须带：装过旧版的机器不加会命中缓存旧包。
+   报 os error 32 文件被占用时，先在客户端 MCP 设置里禁用 blogdistiller 再装）
+   如果 git 拉取失败，改成：git clone 后 uv tool install --reinstall --refresh --from . blogdistiller-mcp
 3. 装上游引擎（必须，否则只能空转、抓不到任何文章）：
    git clone https://github.com/yibeigen/wechat-article-exporter.git ~/.blogdistiller/upstream
    装到上面这个固定位置就不用配任何环境变量，MCP 会自动探测到。
@@ -101,8 +103,8 @@
 ### 方式二：手动安装
 
 ```bash
-# 1) MCP 本体
-uv tool install --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
+# 1) MCP 本体（--reinstall --refresh 确保覆盖旧安装、不吃缓存旧包）
+uv tool install --reinstall --refresh --from "https://github.com/yibeigen/blogdistiller-mcp.git" blogdistiller-mcp
 
 # 2) 上游引擎（必须：MCP 只是封装，抓取能力来自这里）
 git clone https://github.com/yibeigen/wechat-article-exporter.git ~/.blogdistiller/upstream
@@ -250,6 +252,21 @@ will use the installed version"。
    }
    ```
 3. 完全退出客户端再重新打开（不是刷新窗口），然后按「安装自检」验收。
+
+### 报 invalid choice: 'doctor' 怎么办（装了旧缓存包）
+
+含义：**uv 命中了同 URL / 同版本的缓存旧包**——版本号没变时 uv 不会重新下载，
+装过 0.1.0 早期构建的机器直接 `uv tool install` 会原样复用缓存，出现
+「安装成功但没有 doctor」的假象。这不是安装包本身的问题。
+
+```bash
+uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.0-py3-none-any.whl" blogdistiller-mcp
+```
+
+- `--refresh` 强制重新下载并刷新缓存，`--reinstall` 覆盖旧安装；
+- 若报 `os error 32`（文件被占用）：客户端正拉着旧进程，先在客户端 MCP 设置里
+  暂时禁用 blogdistiller（或完全退出客户端），装完再启用/重开；
+- 装完跑 `blogdistiller-mcp doctor` 确认自检可用。
 
 ## 11 个核心工具
 
