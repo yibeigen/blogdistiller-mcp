@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "blogdistiller-mcp"
-version = "0.1.2"
+version = "0.1.3"
 description = "BlogDistiller (博萃) MCP Server — 本地优先 11+ 主流中文平台博文抓取、清洗与多格式导出"
 readme = "README.md"
 requires-python = ">=3.10"

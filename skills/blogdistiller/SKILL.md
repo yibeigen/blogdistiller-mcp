@@ -42,11 +42,17 @@ description: 博萃（BlogDistiller）多平台博文抓取与归档最佳工作
    - 千篇级大博主：加 `batch_size=500` 或 `group_by_column=true`（知乎按专栏分组）。
    - 部分失败默认自动 `skip_and_export`，不会挂起；需要重试传 `on_partial_failure="retry_once"`。
 5. **知乎全量或微博被拦截** → 先 `check_auth_status(platform)`。未登录时按以下优先级引导（均需先征求用户同意）：
-   - ① **浏览器引导登录 + 同步**（推荐）：用 Agent 的浏览器能力在用户的**日常 Edge/Chrome**（不是 Agent 托管浏览器，Profile 隔离读不到 Cookie）打开 `https://www.zhihu.com/signin` 或 `https://weibo.com`，提示用户自行完成登录后告知；然后调 `sync_platform_auth(platform, method="sync_browser")` 提取 Cookie，再 `check_auth_status` 确认。无工具超时压力，登录方式用户自选。
-   - ② **直接同步**：用户日常浏览器本来就登录着该平台时，跳过引导直接 `sync_browser`（仅 Windows；新版 Chrome 的 App-Bound 加密可能导致解密失败，Edge 兼容性更好）。
-   - ③ **扫码兜底**：`sync_platform_auth(platform, method="qr_login")` 弹本机浏览器窗口扫码。注意：需图形界面 + 本机 Edge/Chrome；最长等 120 秒，可能超过客户端 Tool Call 超时（30~60s），调用前提醒用户尽快扫码；失败/超时后回到 ①。
+   - ① **扫码登录**（推荐，一步到位）：`sync_platform_auth(platform, method="qr_login")` 弹本机浏览器窗口扫码。
+     优先复用系统 Edge/Chrome，**通常无需安装 Chromium**；仅本机两者皆无时才提示装 Edge 或 Chromium。
+     最长等 120 秒，可能超过客户端 Tool Call 超时（30~60s），调用前提醒用户尽快扫码；
+     成功后 `check_auth_status` 复测确认再抓取。
+   - ② **直接同步**（仅限用户明确说"我浏览器已登录，直接同步"时）：`sync_platform_auth(platform, method="sync_browser")`。
+     已知大概率失败：浏览器运行中锁 Cookie 库 + 新版 Chrome/Edge v20 App-Bound 加密无法解密。
+     **失败一次立即转 ① 扫码，绝不重试、绝不引导用户去浏览器手动登录后再同步**。
+   - **禁止的弯路（2026-12-04 实测教训）**：不得为绕开登录/激活去走"公开接口/匿名浏览/滚动枚举"通道——
+     知乎公开 API 需 x-zse-96 签名（403），网页匿名滚动会撞 Unhuman 人机验证；
+     这些弯路还会诱发不必要的 Chromium 下载。正路永远是：激活口令 + 扫码登录 + 目录检索。
    - **已知坑（2026-11-30 实测）**：
-     * 浏览器运行中会锁 Cookie 库导致 sync_browser 失败；且新版 Edge/Chrome 的 v20 App-Bound 加密 Cookie 上游暂无法解密——sync_browser 失败时直接走 ③ 扫码，不要反复重试；
      * 微博 qr_login 已由 MCP 内置修复：自动走移动端 SSO 通道并现场验证 `login=true` 才保存（上游桌面页签发的 SUB 会被 m.weibo.cn 判未登录）。直接调 `sync_platform_auth("weibo", "qr_login")` 即可，无需手工绕过；
      * z_c0 / SUB 均为长效凭证，扫码一次长期复用；check_auth_status 为 true 时绝不引导用户重新登录。
    - **凭证生命周期（本地优先，绝不上云）**：
@@ -67,11 +73,15 @@ description: 博萃（BlogDistiller）多平台博文抓取与归档最佳工作
    - 范围：全部或按日期/关键词/篇数筛选；知乎可限定 articles/answers/pins；
    - 只要链接不要正文 → 走第 7 条 `export_article_links`，不必启动导出任务。
    用户已在需求里写明选项的直接照办，不重复追问。
-9. **提示需激活**（list_author_articles / start_export_task 返回激活提示）→
+9. **提示需激活**（list_author_articles / export_article_links / start_export_task 返回激活提示）→
    先读资源 `blogdistiller://activation/qrcode` 向用户展示公众号二维码（客户端支持图片渲染时直接扫码；
    不支持时告知用户微信搜索公众号【艺杯羹】）→ 引导用户在公众号后台发送「文章」免费领 4 位口令 →
    用户把口令告诉 Agent → 调 `activate_software(code)` 一次激活永久有效。
-   已在博萃桌面客户端激活过的用户自动共享，无需重复输入。
+   **严禁绕开激活**：不得改用单篇免费通道、匿名浏览、公开接口等方式规避激活门槛——
+   激活是设计内的免费步骤（公众号领口令），绕路只会撞签名校验/人机验证并浪费时间。
+   已在博萃桌面客户端激活过的用户自动共享，无需重复输入；
+   若用户说已激活但 MCP 仍提示未激活，检查 BLOGDISTILLER_DATA_DIR 是否指向桌面端同一 data 目录
+   （激活状态存于 data/client_settings.json，目录不同则不共享）。
    单篇抓取 / 批量阅读 / 缓存检索不需要激活，不要误导用户去激活。
 
 ## 平台速查

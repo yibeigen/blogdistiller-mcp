@@ -107,9 +107,10 @@ class AuthService:
                 username=res.get("username") or res.get("user_name") if authenticated else None,
                 message=_sanitize_message(res.get("message")) or ("知乎登录态有效" if authenticated else "知乎未登录"),
                 next_step_hint=None if authenticated else (
-                    "推荐：先在日常 Edge/Chrome 中登录知乎（可让 Agent 打开 https://www.zhihu.com/signin 引导），"
-                    "再调用 sync_platform_auth(platform=\"zhihu\", method=\"sync_browser\") 同步；"
-                    "或 method=\"qr_login\" 弹窗扫码（需图形界面，最长等 120 秒）"
+                    "推荐：调用 sync_platform_auth(platform=\"zhihu\", method=\"qr_login\") 弹窗扫码"
+                    "（优先用本机 Edge/Chrome，无需安装 Chromium；最长等 120 秒，提醒用户尽快扫码）。"
+                    "sync_browser 仅当用户明确要求同步已登录浏览器时使用，新版浏览器加密大概率失败，失败一次立即转扫码。"
+                    "不要走匿名浏览/公开接口绕路（会撞签名校验与人机验证）"
                 ),
             )
         if platform == "weibo":
@@ -123,9 +124,9 @@ class AuthService:
                 username=res.get("username") if authenticated else None,
                 message=_sanitize_message(res.get("message")) or ("微博登录态有效" if authenticated else "微博未登录"),
                 next_step_hint=None if authenticated else (
-                    "推荐：先在日常 Edge/Chrome 中登录微博（可让 Agent 打开 https://weibo.com 引导），"
-                    "再调用 sync_platform_auth(platform=\"weibo\", method=\"sync_browser\") 同步；"
-                    "或 method=\"qr_login\" 弹窗扫码（需图形界面，最长等 120 秒）"
+                    "推荐：调用 sync_platform_auth(platform=\"weibo\", method=\"qr_login\") 弹窗扫码"
+                    "（内置移动端 SSO 通道，现场验证登录态；优先用本机 Edge/Chrome，无需安装 Chromium；"
+                    "最长等 120 秒，提醒用户尽快扫码）。sync_browser 仅当用户明确要求时使用，失败一次立即转扫码"
                 ),
             )
         if platform == "wechat":
