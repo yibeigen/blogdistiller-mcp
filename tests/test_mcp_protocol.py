@@ -20,7 +20,7 @@ from blogdistiller_mcp.server import build_server
 
 EXPECTED_TOOLS = {
     "list_platforms", "fetch_article", "fetch_articles_batch",
-    "list_author_articles", "start_export_task", "get_export_task",
+    "list_author_articles", "export_article_links", "start_export_task", "get_export_task",
     "control_export_task", "check_auth_status", "sync_platform_auth",
     "search_cached_articles", "activate_software",
 }
@@ -31,6 +31,7 @@ EXPECTED_ANNOTATIONS = {
     "fetch_article": (False, False, True, True),
     "fetch_articles_batch": (False, False, True, True),
     "list_author_articles": (True, False, True, True),
+    "export_article_links": (False, False, True, False),
     "start_export_task": (False, False, False, True),
     "get_export_task": (True, False, True, False),
     "control_export_task": (False, False, False, False),

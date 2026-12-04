@@ -5,7 +5,7 @@ description: 博萃（BlogDistiller）多平台博文抓取与归档最佳工作
 
 # BlogDistiller · 博萃调用工作流
 
-配合 `blogdistiller-mcp` 的 10 个工具使用。核心原则：**先目录后正文、先缓存后网络、长任务走异步、凭据零回显**。
+配合 `blogdistiller-mcp` 的 12 个工具使用。核心原则：**先目录后正文、先缓存后网络、长任务走异步、凭据零回显**。
 
 ## 前置检查（每次会话开始先做一次）
 
@@ -56,7 +56,18 @@ description: 博萃（BlogDistiller）多平台博文抓取与归档最佳工作
    - **严禁要求用户把 Cookie 粘贴到对话窗口！**
 6. **检索历史抓过的文章** → 先 `search_cached_articles(query)`，零网络直出；
    看全文时把结果 `url` 传给 `fetch_article(url, use_cache=true)` 毫秒级获取。
-7. **提示需激活**（list_author_articles / start_export_task 返回激活提示）→
+7. **用户只要链接清单不要正文**（"把链接导出下来""先存个书单"）→
+   `list_author_articles(target)` 拿 `catalog_id` 后调 `export_article_links(catalog_id, mode=...)`：
+   `titles_and_urls`=序号+标题+链接（默认推荐）；`urls_only`=纯链接每行一条。
+   零网络秒级落盘 TXT，支持同款日期/关键词筛选；向用户汇报文件真实路径与条数。
+8. **批量导出前确认选项**（对齐桌面客户端勾选面板）：用户说"导出/归档博主"但没指定选项时，
+   先用一句话列出默认方案并给可选项，等用户确认或改选后再调 `start_export_task`：
+   - 格式 `export_formats`：md（默认）/ pdf / docx / html / original_html / txt，可多选，自动附 ZIP；
+   - 配图 `image_mode`：compressed 压缩图（默认）/ original 高清原图 / none 纯文本（RAG 语料推荐）；
+   - 范围：全部或按日期/关键词/篇数筛选；知乎可限定 articles/answers/pins；
+   - 只要链接不要正文 → 走第 7 条 `export_article_links`，不必启动导出任务。
+   用户已在需求里写明选项的直接照办，不重复追问。
+9. **提示需激活**（list_author_articles / start_export_task 返回激活提示）→
    先读资源 `blogdistiller://activation/qrcode` 向用户展示公众号二维码（客户端支持图片渲染时直接扫码；
    不支持时告知用户微信搜索公众号【艺杯羹】）→ 引导用户在公众号后台发送「文章」免费领 4 位口令 →
    用户把口令告诉 Agent → 调 `activate_software(code)` 一次激活永久有效。

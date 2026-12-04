@@ -11,7 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from ..context import AppContext
-from ..schemas import CatalogPageResult
+from ..schemas import CatalogLinksExportResult, CatalogPageResult
 
 CatalogPlatformLiteral = Literal[
     "auto", "wechat", "zhihu", "weibo", "sina_blog", "jianshu", "sohu",
@@ -73,3 +73,39 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
             sort_by=sort_by, page=page, page_size=page_size,
         )
         return CatalogPageResult(**result)
+
+    @mcp.tool(
+        name="export_article_links",
+        description=(
+            "把已检索的文章目录导出为链接清单 TXT 文件（零网络、不抓正文、秒级完成）。"
+            "对齐桌面客户端「仅导出链接 / 导出标题+链接」两个按钮。"
+            "先用 list_author_articles 拿 catalog_id，再调本工具；"
+            "支持与目录检索相同的日期/关键词筛选与排序。"
+            "适合：只要链接不要正文、先把 URL 清单存档、后续再挑选精读或批量导出。"
+        ),
+        annotations=ToolAnnotations(
+            title="导出文章链接清单",
+            readOnlyHint=False, destructiveHint=False,
+            idempotentHint=True, openWorldHint=False,
+        ),
+    )
+    async def export_article_links(
+        catalog_id: Annotated[str, Field(description="list_author_articles 返回的目录缓存 ID")],
+        mode: Annotated[Literal["titles_and_urls", "urls_only"], Field(description="titles_and_urls=序号+标题+链接（推荐）；urls_only=纯链接每行一条")] = "titles_and_urls",
+        date_from: Annotated[str | None, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="起始日期 YYYY-MM-DD（含当天）")] = None,
+        date_to: Annotated[str | None, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="结束日期 YYYY-MM-DD（含当天）")] = None,
+        keyword: Annotated[str | None, Field(description="按标题关键词过滤（不区分大小写）")] = None,
+        sort_by: Annotated[Literal["default", "newest", "oldest", "likes"], Field(description="排序方式")] = "default",
+        output_path: Annotated[str | None, Field(description="可选自定义保存文件路径（须在输出白名单内）；留空自动命名到默认导出目录")] = None,
+    ) -> CatalogLinksExportResult:
+        if ctx.activation_gate is not None:
+            ctx.activation_gate.require()
+        service = ctx.catalog_store
+        if service is None:
+            raise ToolError("目录检索服务未初始化（引擎未加载），请检查 BLOGDISTILLER_REPO_PATH 配置")
+        record = service.get_record(catalog_id)
+        result = service.export_links(
+            record, mode=mode, date_from=date_from, date_to=date_to,
+            keyword=keyword, sort_by=sort_by, output_path=output_path,
+        )
+        return CatalogLinksExportResult(**result)

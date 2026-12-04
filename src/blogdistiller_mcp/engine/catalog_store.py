@@ -245,6 +245,63 @@ class CatalogService:
             )
         return rec
 
+    def export_links(
+        self,
+        record: CatalogRecord,
+        *,
+        mode: str = "titles_and_urls",
+        date_from: str | None = None,
+        date_to: str | None = None,
+        keyword: str | None = None,
+        sort_by: str = "default",
+        output_path: str | None = None,
+    ) -> dict[str, Any]:
+        """把目录缓存导出为链接清单文件（对齐桌面端「仅链接 / 标题+链接」按钮）。
+
+        零网络：只读 CatalogRecord，不抓正文。落盘走输出白名单校验。
+        """
+        from pathlib import Path
+
+        from ..security import validate_output_path
+
+        filtered = filter_and_sort(
+            record.articles, date_from=date_from, date_to=date_to,
+            keyword=keyword, sort_by=sort_by,
+        )
+        if not filtered:
+            raise ToolError("筛选后目录为空，没有可导出的链接；请放宽 date_from/date_to/keyword 条件")
+
+        lines: list[str] = []
+        if mode == "urls_only":
+            lines = [a.get("url") or "" for a in filtered if a.get("url")]
+        else:  # titles_and_urls：与桌面端 exportTitlesAndUrls 一致的纯文本排版
+            for i, a in enumerate(filtered, 1):
+                lines.append(f"{i}. {a.get('title') or '(无标题)'}")
+                lines.append(a.get("url") or "")
+                lines.append("")
+        content = "\n".join(lines).rstrip() + "\n"
+
+        if output_path:
+            dest = validate_output_path(output_path, self.settings.allowed_output_roots)
+        else:
+            safe_author = re.sub(r'[\\/:*?"<>|]', "_", record.author or record.platform).strip() or "catalog"
+            suffix = "链接清单" if mode == "urls_only" else "标题与链接"
+            dest = validate_output_path(
+                str(self.settings.output_dir / f"{safe_author}_{suffix}_{record.catalog_id[:8]}.txt"),
+                self.settings.allowed_output_roots,
+            )
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+        return {
+            "file_path": str(dest),
+            "file_size_bytes": dest.stat().st_size,
+            "mode": mode,
+            "total_links": len(filtered),
+            "author": record.author,
+            "platform": record.platform,
+            "message": f"已导出 {len(filtered)} 条文章链接（零网络，来自目录缓存 {record.catalog_id}）",
+        }
+
     def page(
         self,
         record: CatalogRecord,

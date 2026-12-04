@@ -44,7 +44,7 @@ async def test_stdio_client_end_to_end(tmp_path):
     async with Client(params) as client:
         tools = await client.list_tools()
         names = {t.name for t in tools.tools}
-        assert len(names) == 11
+        assert len(names) == 12
         assert "fetch_article" in names and "start_export_task" in names
 
         res = await client.call_tool("list_platforms", {})
@@ -102,7 +102,7 @@ def test_raw_stdout_every_line_is_jsonrpc(tmp_path):
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
         tools = read_response(2)
-        assert len(tools["result"]["tools"]) == 11
+        assert len(tools["result"]["tools"]) == 12
 
         send({
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",

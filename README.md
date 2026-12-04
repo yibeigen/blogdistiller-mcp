@@ -260,7 +260,7 @@ will use the installed version"。
 「安装成功但没有 doctor」的假象。这不是安装包本身的问题。
 
 ```bash
-uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.1-py3-none-any.whl" blogdistiller-mcp
+uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.2-py3-none-any.whl" blogdistiller-mcp
 ```
 
 - `--refresh` 强制重新下载并刷新缓存，`--reinstall` 覆盖旧安装；
@@ -268,7 +268,7 @@ uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/
   暂时禁用 blogdistiller（或完全退出客户端），装完再启用/重开；
 - 装完跑 `blogdistiller-mcp doctor` 确认自检可用。
 
-## 11 个核心工具
+## 12 个核心工具
 
 | 工具 | 用途 |
 | :--- | :--- |
@@ -276,6 +276,7 @@ uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/
 | `fetch_article` | 单篇正文直取（去噪 Markdown + 元数据；分片续读 / 完整落盘） |
 | `fetch_articles_batch` | 1~20 篇批量精读（字符预算防上下文爆炸） |
 | `list_author_articles` | 博主/合集目录检索（服务端分页缓存 catalog_id） |
+| `export_article_links` | 目录链接清单导出 TXT（仅链接 / 标题+链接，零网络秒级） |
 | `start_export_task` | 异步批量导出 MD/PDF/Word/HTML/TXT + ZIP |
 | `get_export_task` | 查询进度与产物本地真实路径（支持短等待） |
 | `control_export_task` | 暂停/恢复/取消/截断导出/中断续跑管理 |

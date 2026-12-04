@@ -116,6 +116,18 @@ class CatalogPageResult(BaseModel):
     items: list[CatalogArticleEntry]
 
 
+class CatalogLinksExportResult(BaseModel):
+    """链接清单导出结果（对齐桌面端「仅链接 / 标题+链接」，零网络）。"""
+
+    file_path: str
+    file_size_bytes: int
+    mode: str
+    total_links: int
+    author: str
+    platform: str
+    message: str
+
+
 # ---------------------------------------------------------------- Tool 5
 class ExportTaskCreatedResult(BaseModel):
     task_id: str
