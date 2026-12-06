@@ -7,7 +7,19 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .loader import FAILURE_MARKERS
+
 logger = logging.getLogger("blogdistiller.engine.cache")
+
+
+def _valid_cache_sql_clauses() -> tuple[list[str], list[Any]]:
+    """过滤历史占位假正文，避免脏缓存污染检索与计数。"""
+    clauses = ["(TRIM(COALESCE(content_markdown, '')) != '' OR COALESCE(images_json, '') NOT IN ('', '[]'))"]
+    params: list[Any] = []
+    for marker in FAILURE_MARKERS:
+        clauses.append("COALESCE(content_markdown, '') NOT LIKE ?")
+        params.append(f"%{marker}%")
+    return clauses, params
 
 #: 平台中英文标识归一（缓存表中可能存中文平台名）
 _PLATFORM_ALIASES: dict[str, tuple[str, ...]] = {
@@ -63,10 +75,13 @@ class CacheService:
         if conn is None:
             return {"total_cached": 0, "by_platform": {}}
         try:
-            cur = conn.execute("SELECT COUNT(*) AS n FROM article_cache")
+            valid_clauses, valid_params = _valid_cache_sql_clauses()
+            valid_where = " WHERE " + " AND ".join(valid_clauses)
+            cur = conn.execute(f"SELECT COUNT(*) AS n FROM article_cache{valid_where}", valid_params)
             total = int(cur.fetchone()["n"])
             cur = conn.execute(
-                "SELECT platform, COUNT(*) AS n FROM article_cache GROUP BY platform"
+                f"SELECT platform, COUNT(*) AS n FROM article_cache{valid_where} GROUP BY platform",
+                valid_params,
             )
             by_platform = {row["platform"] or "unknown": int(row["n"]) for row in cur.fetchall()}
             return {"total_cached": total, "by_platform": by_platform}
@@ -87,13 +102,12 @@ class CacheService:
         limit: int = 20,
         offset: int = 0,
     ) -> dict[str, Any]:
-        """按标题/作者/正文模糊搜索；无 query 时按缓存时间倒序。"""
+        """按标题/作者/正文模糊搜索；无 query 时按缓存时间倒序。自动排除历史占位脏缓存。"""
         conn = self._connect(readonly=True)
         if conn is None:
             return {"total_matched": 0, "items": []}
         try:
-            where: list[str] = []
-            params: list[Any] = []
+            where, params = _valid_cache_sql_clauses()
             if query and query.strip():
                 like = f"%{query.strip()}%"
                 where.append("(title LIKE ? OR author LIKE ? OR content_markdown LIKE ?)")

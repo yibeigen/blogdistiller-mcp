@@ -23,12 +23,14 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
     @mcp.tool(
         name="list_author_articles",
         description=(
-            "检索博主主页或微信公众号合集的文章目录（服务端分页缓存）。首次传 target 全量检索并返回 "
-            "catalog_id；后续翻页/关键词筛选/排序只传 catalog_id，毫秒级零重复请求。"
-            "大博主绝不整表灌入上下文，先看目录再按需精读或导出。"
+            "【仅查目录，不下载正文】检索博主主页或微信公众号合集的文章目录（服务端分页缓存）。"
+            "首次传 target 全量检索并返回 catalog_id；后续翻页/关键词筛选/排序只传 catalog_id，毫秒级零重复请求。"
+            "注意：本工具只返回标题和链接列表，不会落盘下载正文！若用户要批量下载/导出正文，"
+            "确认格式与图片选项后必须继续调用 start_export_task(catalog_id=...)；"
+            "若用户只要链接清单 TXT 请调用 export_article_links。"
         ),
         annotations=ToolAnnotations(
-            title="检索博主或合集文章目录",
+            title="检索博主或合集文章目录（仅目录，不下载正文）",
             readOnlyHint=True, destructiveHint=False,
             idempotentHint=True, openWorldHint=True,
         ),
@@ -77,20 +79,24 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
     @mcp.tool(
         name="export_article_links",
         description=(
-            "把已检索的文章目录导出为链接清单 TXT 文件（零网络、不抓正文、秒级完成）。"
+            "【仅导出链接清单 TXT，不抓正文】把博主/合集的文章链接导出为本地 TXT 文件。"
             "对齐桌面客户端「仅导出链接 / 导出标题+链接」两个按钮。"
-            "先用 list_author_articles 拿 catalog_id，再调本工具；"
-            "支持与目录检索相同的日期/关键词筛选与排序。"
-            "适合：只要链接不要正文、先把 URL 清单存档、后续再挑选精读或批量导出。"
+            "支持传已有 catalog_id（零网络秒级完成），也支持直接传 target（自动检目录并一次导出链接）；"
+            "支持日期/关键词筛选与排序。适合用户说「把文章链接下载下来」「先存个链接清单」的场景。"
         ),
         annotations=ToolAnnotations(
-            title="导出文章链接清单",
+            title="导出文章链接清单（TXT，不下载正文）",
             readOnlyHint=False, destructiveHint=False,
-            idempotentHint=True, openWorldHint=False,
+            idempotentHint=True, openWorldHint=True,
         ),
     )
     async def export_article_links(
-        catalog_id: Annotated[str, Field(description="list_author_articles 返回的目录缓存 ID")],
+        mcp_ctx: Context,
+        catalog_id: Annotated[str | None, Field(description="可选：list_author_articles 返回的目录缓存 ID（零网络）；与 target 二选一")] = None,
+        target: Annotated[str | None, Field(description="可选：直接传入博主主页或微信合集链接（无需先调 list_author_articles）；与 catalog_id 二选一")] = None,
+        platform: Annotated[CatalogPlatformLiteral, Field(description="传 target 时的目标平台，默认 auto")] = "auto",
+        max_articles: Annotated[int | None, Field(ge=1, le=20000, description="传 target 时的最大检索篇数上限")] = None,
+        zhihu_content_types: Annotated[list[Literal["articles", "answers", "pins"]] | None, Field(description="传 target 且为知乎时：仅检索勾选类型")] = None,
         mode: Annotated[Literal["titles_and_urls", "urls_only"], Field(description="titles_and_urls=序号+标题+链接（推荐）；urls_only=纯链接每行一条")] = "titles_and_urls",
         date_from: Annotated[str | None, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="起始日期 YYYY-MM-DD（含当天）")] = None,
         date_to: Annotated[str | None, Field(pattern=r"^\d{4}-\d{2}-\d{2}$", description="结束日期 YYYY-MM-DD（含当天）")] = None,
@@ -103,9 +109,26 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
         service = ctx.catalog_store
         if service is None:
             raise ToolError("目录检索服务未初始化（引擎未加载），请检查 BLOGDISTILLER_REPO_PATH 配置")
-        record = service.get_record(catalog_id)
+        if catalog_id:
+            record = service.get_record(catalog_id)
+        elif target:
+            async def hook(count: int, total: int, msg: str) -> None:
+                await mcp_ctx.report_progress(float(count), float(total) if total else None, msg)
+
+            record = await service.discover(
+                target, platform,
+                max_articles=max_articles,
+                zhihu_content_types=zhihu_content_types,
+                progress_hook=hook,
+            )
+        else:
+            raise ToolError("必须提供 catalog_id（已有目录）或 target（博主主页/合集链接）之一")
+        from .exporting import _resolve_workspace_root
+
+        workspace_dir = await _resolve_workspace_root(mcp_ctx)
         result = service.export_links(
             record, mode=mode, date_from=date_from, date_to=date_to,
             keyword=keyword, sort_by=sort_by, output_path=output_path,
+            default_dir=workspace_dir,
         )
         return CatalogLinksExportResult(**result)

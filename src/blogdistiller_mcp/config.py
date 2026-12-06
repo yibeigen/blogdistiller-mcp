@@ -144,6 +144,8 @@ class Settings:
     log_level: str = "INFO"
     #: 4.4 节微信相对路径兜底守卫开关（默认开启）
     wechat_cwd_guard: bool = True
+    #: 未显式设置 BLOGDISTILLER_ALLOWED_OUTPUT_ROOTS 时，允许用户确认的任意非系统目录作为保存位置
+    allow_user_chosen_output_dir: bool = False
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -199,4 +201,5 @@ class Settings:
             allow_private_network=_env_bool("ALLOW_PRIVATE_NETWORK", False),
             log_level=log_level,
             wechat_cwd_guard=not _env_bool("DISABLE_WECHAT_CWD_GUARD", False),
+            allow_user_chosen_output_dir=not bool(roots_raw),
         )

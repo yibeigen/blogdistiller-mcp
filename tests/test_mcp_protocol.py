@@ -31,7 +31,7 @@ EXPECTED_ANNOTATIONS = {
     "fetch_article": (False, False, True, True),
     "fetch_articles_batch": (False, False, True, True),
     "list_author_articles": (True, False, True, True),
-    "export_article_links": (False, False, True, False),
+    "export_article_links": (False, False, True, True),
     "start_export_task": (False, False, False, True),
     "get_export_task": (True, False, True, False),
     "control_export_task": (False, False, False, False),
@@ -175,6 +175,24 @@ async def test_server_metadata(client):
     async with client() as c:
         assert c.server_info.name == "blogdistiller-mcp"
         assert c.instructions and "fetch_article" in c.instructions
+        assert "export_article_links" in c.instructions
+        assert "start_export_task" in c.instructions
+        assert "qr_login" in c.instructions
+        tools = {t.name: t for t in (await c.list_tools()).tools}
+        # start_export_task 必须暴露 keyword/confirmed_by_user/save_as_fixed_dir；export_article_links 支持 target 直传
+        exp_props = tools["start_export_task"].input_schema["properties"]
+        assert {"keyword", "confirmed_by_user", "save_as_fixed_dir", "reset_fixed_dir", "open_progress_ui"} <= set(exp_props)
+        assert {"catalog_id", "target"} <= set(tools["export_article_links"].input_schema["properties"])
+        assert "next_step_hint" in tools["list_author_articles"].output_schema["properties"]
+
+        # 硬门禁协议级验收：未传 confirmed_by_user=True 时绝不私自开下，直接返回选项确认单
+        gate_res = await c.call_tool("start_export_task", {"target": "https://www.zhihu.com/people/yibeigen"})
+        assert not gate_res.is_error
+        gsc = gate_res.structured_content
+        assert gsc["status"] == "needs_confirmation"
+        assert gsc["task_id"] == ""
+        assert gsc["confirmation_options"] is not None
+        assert "导出格式" in gsc["message"] and "配图样式" in gsc["message"] and "保存位置" in gsc["message"]
 
 
 # ---------------------------------------------------------------- structured_content

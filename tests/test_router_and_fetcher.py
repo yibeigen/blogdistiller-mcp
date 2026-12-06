@@ -329,6 +329,18 @@ async def test_weibo_blocked_raises_auth_hint(mock_engine, monkeypatch):
         await mock_engine.fetcher.fetch("https://weibo.com/detail/4987654321")
 
 
+async def test_reject_blogger_homepage_in_single_fetch(mock_engine):
+    """博主主页 URL 传入 fetch_article 时必须明确拒绝并引导走 start_export_task。"""
+    for hp in (
+        "https://www.zhihu.com/people/yibeigen",
+        "https://www.jianshu.com/u/abcdef",
+        "https://blog.sina.com.cn/u/1234567890",
+        "https://author.baidu.com/home?app_id=123456",
+    ):
+        with pytest.raises(ToolError, match="start_export_task"):
+            await mock_engine.fetcher.fetch(hp)
+
+
 # ---------------------------------------------------------------- 缓存
 async def test_valid_cache_hit_skips_network(mock_engine):
     url = "https://blog.csdn.net/foo/article/details/9"
@@ -363,6 +375,10 @@ def test_cache_validity_rules():
     assert not is_valid_cache(FakeArticle(content_markdown="", images=[]), crypto)
     assert not is_valid_cache(FakeArticle(content_markdown="抓取失败：xxx"), crypto)
     assert not is_valid_cache(FakeArticle(content_markdown="内容获取异常"), crypto)
+    # 知乎占位文案：上游不置 is_failed，必须靠失败标记识别（v0.1.3 假成功 bug 回归）
+    assert not is_valid_cache(
+        FakeArticle(title="知乎文章", content_markdown="内容提取失败或需要登录知乎账号"), crypto
+    )
     assert not is_valid_cache(FakeArticle(author="a\nb"), crypto)
     assert is_valid_cache(FakeArticle(content_markdown="正常正文"), crypto)
     assert is_valid_cache(FakeArticle(content_markdown="", images=["https://x/a.jpg"]), crypto)
@@ -372,6 +388,51 @@ async def test_success_writes_cache(mock_engine):
     url = "https://www.cnblogs.com/foo/p/3.html"
     await mock_engine.fetcher.fetch(url)
     assert len(mock_engine.cache.saved) == 1
+
+
+# ------------------------------------------- 占位符假成功回归（v0.1.3 → v0.1.4）
+# 上游知乎抓取失败时返回 is_failed=False + 占位文案"内容提取失败或需要登录知乎账号"，
+# 旧版 _FAILURE_MARKERS 未覆盖该文案：假成功返回调用方 + 污染缓存 + 重试秒回假正文。
+@pytest.mark.parametrize(
+    "placeholder",
+    [
+        "内容提取失败或需要登录知乎账号",  # zhihu.py:1230（不置 is_failed）
+        "内容获取异常，请稍后重试",        # cnblogs/juejin/sina_blog 同款兜底
+        "抓取失败",                        # cto51 兜底
+    ],
+)
+async def test_placeholder_body_is_failure_never_cached(mock_engine, placeholder):
+    url = "https://zhuanlan.zhihu.com/p/2080788757842870985"
+    original_create = mock_engine.router.create_scraper
+
+    def create_placeholder(platform, target, **kw):
+        s = original_create(platform, target, **kw)
+        s.article = FakeArticle(
+            url=target, title="知乎文章", content_markdown=placeholder,
+            content_html=f"<p>{placeholder}</p>", platform="知乎",
+        )
+        return s
+
+    mock_engine.router.create_scraper = create_placeholder
+    with pytest.raises(ToolError, match="抓取失败"):
+        await mock_engine.fetcher.fetch(url)
+    assert mock_engine.created[-1][1].closed
+    assert mock_engine.cache.saved == [], "占位文案绝不能当正文写缓存"
+
+
+async def test_poisoned_cache_self_heals(mock_engine):
+    """历史脏缓存（占位文案）必须被判无效：重新联网抓取，成功则覆盖、失败则报错，绝不回假正文。"""
+    url = "https://zhuanlan.zhihu.com/p/2059432877637506344"
+    poison = FakeArticle(
+        url=url, title="知乎文章", platform="知乎",
+        content_markdown="内容提取失败或需要登录知乎账号",
+    )
+    mock_engine.cache.store[url] = poison
+    outcome = await mock_engine.fetcher.fetch(url)  # FakeScraper 默认返回真实 Mock 正文
+    assert outcome.from_cache is False, "占位缓存必须触发重新抓取"
+    assert "内容提取失败" not in outcome.markdown
+    assert outcome.title != "知乎文章"
+    assert mock_engine.cache.saved and mock_engine.cache.saved[-1].content_markdown == outcome.markdown
 
 
 # ---------------------------------------------------------------- 分片
@@ -484,3 +545,78 @@ def test_cache_service_missing_db(settings):
     svc = CacheService(settings.data_dir / "nonexistent.db")
     assert svc.stats() == {"total_cached": 0, "by_platform": {}}
     assert svc.search()["total_matched"] == 0
+
+
+def test_cache_service_filters_poisoned_placeholders(settings):
+    """search_cached_articles 与 stats 必须过滤历史占位脏缓存，绝不返回假正文。"""
+    db = settings.data_dir / "article_cache.db"
+    _make_cache_db(db)
+    conn = sqlite3.connect(str(db))
+    poison_rows = [
+        ("https://zhuanlan.zhihu.com/p/1", "知乎", "p1", "知乎文章", "未知", "", "", "", "内容提取失败或需要登录知乎账号", "[]", "[]", None, None, None, "2026-12-04 10:00:00"),
+        ("https://www.cnblogs.com/p/2", "博客园", "p2", "异常文章", "未知", "", "", "", "内容获取异常，请稍后重试", "[]", "[]", None, None, None, "2026-12-04 10:01:00"),
+        ("https://blog.51cto.com/p/3", "51CTO", "p3", "失败文章", "未知", "", "", "", "抓取失败", "[]", "[]", None, None, None, "2026-12-04 10:02:00"),
+        ("https://a/empty", "知乎", "p4", "空文章", "未知", "", "", "", "   ", "[]", "[]", None, None, None, "2026-12-04 10:03:00"),
+    ]
+    conn.executemany("INSERT INTO article_cache VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", poison_rows)
+    conn.commit()
+    conn.close()
+
+    svc = CacheService(db)
+    stats = svc.stats()
+    assert stats["total_cached"] == 3, "4 条脏缓存必须全部被 stats 过滤"
+    all_res = svc.search(limit=20)
+    assert all_res["total_matched"] == 3
+    urls = {it["url"] for it in all_res["items"]}
+    assert urls == {"https://a/1", "https://a/2", "https://a/3"}
+    assert svc.search(query="内容提取失败")["total_matched"] == 0
+
+
+async def test_loader_guards_block_poison_in_export_pipeline():
+    """批量导出走上游 task_manager 时，loader 守卫必须拦截脏缓存并把占位假正文归一为 is_failed=True。"""
+    from blogdistiller_mcp.engine.loader import (
+        _install_cache_guards,
+        _install_task_manager_scraper_guard,
+    )
+
+    saved: list[FakeArticle] = []
+    store = {
+        "https://zhuanlan.zhihu.com/p/poison": FakeArticle(
+            url="https://zhuanlan.zhihu.com/p/poison",
+            title="知乎文章",
+            content_markdown="内容提取失败或需要登录知乎账号",
+        ),
+        "https://zhuanlan.zhihu.com/p/ok": FakeArticle(
+            url="https://zhuanlan.zhihu.com/p/ok",
+            title="好文章",
+            content_markdown="真实正文内容",
+        ),
+    }
+    cache_mod = types.SimpleNamespace(
+        get_cached_article=lambda url: store.get(url),
+        save_cached_article=lambda item: saved.append(item),
+    )
+    _install_cache_guards(cache_mod)
+    assert cache_mod.get_cached_article("https://zhuanlan.zhihu.com/p/poison") is None
+    assert cache_mod.get_cached_article("https://zhuanlan.zhihu.com/p/ok") is not None
+
+    cache_mod.save_cached_article(store["https://zhuanlan.zhihu.com/p/poison"])
+    assert saved == [], "占位失败文章绝不能被上游 task_manager 写入缓存"
+    cache_mod.save_cached_article(store["https://zhuanlan.zhihu.com/p/ok"])
+    assert len(saved) == 1
+
+    class DummyScraper:
+        async def scrape_article_detail(self, meta):
+            return FakeArticle(
+                url=meta["url"],
+                title="知乎文章",
+                content_markdown="内容提取失败或需要登录知乎账号",
+                is_failed=False,
+            )
+
+    tm = types.SimpleNamespace(_get_scraper=lambda *a, **kw: DummyScraper())
+    _install_task_manager_scraper_guard(tm)
+    scraper = tm._get_scraper()
+    item = await scraper.scrape_article_detail({"url": "https://zhuanlan.zhihu.com/p/99"})
+    assert item.is_failed is True
+    assert "内容提取失败" in (item.error_reason or "")

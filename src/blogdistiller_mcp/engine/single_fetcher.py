@@ -20,7 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..config import Settings
 from ..logging_setup import suppress_stdout_to_stderr
 from ..security import redact_secrets, validate_external_url, validate_output_path
-from .loader import EngineLoader
+from .loader import FAILURE_MARKERS, EngineLoader
 from .router import PlatformRouter
 
 logger = logging.getLogger("blogdistiller.engine.fetcher")
@@ -35,15 +35,16 @@ _WEIBO_SINGLE_RES = (
 )
 _IMG_MD_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
-_FAILURE_MARKERS = ("抓取失败", "内容获取异常")
+# 与 loader.FAILURE_MARKERS 保持同源（供单篇抓取与历史单测引用）
+_FAILURE_MARKERS = FAILURE_MARKERS
 
 _PLATFORM_HINTS: dict[str, str] = {
-    "zhihu": "知乎可能触发风控：请先调用 check_auth_status(\"zhihu\")，必要时 sync_platform_auth 同步登录态后重试",
-    "weibo": "微博可能要求登录：请先调用 check_auth_status(\"weibo\")，必要时 sync_platform_auth(\"weibo\", \"sync_browser\")",
+    "zhihu": "知乎可能触发风控：请先调用 check_auth_status(\"zhihu\")，未登录时征得用户同意后调 sync_platform_auth(\"zhihu\", \"qr_login\") 弹窗扫码",
+    "weibo": "微博可能要求登录：请先调用 check_auth_status(\"weibo\")，未登录时征得用户同意后调 sync_platform_auth(\"weibo\", \"qr_login\") 弹窗扫码",
     "csdn": "CSDN 若持续 521 拦截，请稍后重试或更换网络",
-    "baijiahao": "百家号依赖 Playwright 兜底，请确认已安装 playwright 及 Chromium（playwright install chromium）",
+    "baijiahao": "百家号需要浏览器兜底（优先复用本机 Edge/Chrome，仅两者皆无时才需 playwright install chromium）",
     "wechat": "请确认这是单篇文章链接（/s?...）；合集页请改用 list_author_articles",
-    "51cto": "51CTO 有 JS 质询，Playwright 兜底需要本机安装 Chromium",
+    "51cto": "51CTO 有 JS 质询，浏览器兜底优先复用本机 Edge/Chrome，仅两者皆无时才需 playwright install chromium",
 }
 
 
@@ -191,7 +192,7 @@ class SingleArticleFetcher:
         if data.get("ok") != 1 or not data.get("data"):
             raise ToolError(
                 "微博单条接口被拦截或要求登录。请先调用 check_auth_status(\"weibo\")，"
-                "未登录时调用 sync_platform_auth(\"weibo\", \"sync_browser\") 同步本机浏览器登录态后重试"
+                "未登录时征得用户同意后调 sync_platform_auth(\"weibo\", \"qr_login\") 弹窗扫码登录"
             )
         mblog = data["data"]
         title = (mblog.get("status_title") or mblog.get("text") or "微博")[:60]
@@ -214,6 +215,10 @@ class SingleArticleFetcher:
                 )
             return {"id": m.group(1), "url": url}
         if platform == "zhihu":
+            if re.search(r"zhihu\.com/people/[^/?#]+", url, re.I):
+                raise ToolError(
+                    "该链接是知乎博主主页，不是单篇文章！请改用 start_export_task(confirmed_by_user=False) 先让用户选择导出格式/图片/保存位置再批量下载，或用 list_author_articles 检索目录"
+                )
             if _ZHIHU_ANSWER_RE.search(url):
                 content_type = "answer"
             elif _ZHIHU_PIN_RE.search(url):
@@ -221,6 +226,17 @@ class SingleArticleFetcher:
             else:
                 content_type = "article"
             return {"url": url, "content_type": content_type}
+        if platform == "weibo":
+            if re.search(r"(?:weibo\.com|m\.weibo\.cn)/u/\d+", url, re.I):
+                raise ToolError(
+                    "该链接是微博博主主页，不是单条微博！请改用 start_export_task(confirmed_by_user=False) 或 list_author_articles"
+                )
+        if platform == "jianshu" and re.search(r"jianshu\.com/u/", url, re.I):
+            raise ToolError("该链接是简书作者主页，请改用 start_export_task(confirmed_by_user=False) 或 list_author_articles")
+        if platform == "sina_blog" and re.search(r"blog\.sina\.com\.cn/u/", url, re.I):
+            raise ToolError("该链接是新浪博客博主主页，请改用 start_export_task(confirmed_by_user=False) 或 list_author_articles")
+        if platform == "baijiahao" and re.search(r"author\.baidu\.com/home", url, re.I):
+            raise ToolError("该链接是百家号作者主页，请改用 start_export_task(confirmed_by_user=False) 或 list_author_articles")
         if platform == "wechat":
             if "appmsgalbum" in url or "album_id=" in url:
                 raise ToolError(
@@ -352,7 +368,14 @@ class SingleArticleFetcher:
 
         saved_path: str | None = None
         if save_to_path:
-            target = validate_output_path(save_to_path, self.settings.allowed_output_roots)
+            if self.settings.allow_user_chosen_output_dir:
+                from .preferences import validate_user_chosen_output_dir
+
+                p = Path(save_to_path).expanduser().resolve()
+                validate_user_chosen_output_dir(str(p.parent))
+                target = p
+            else:
+                target = validate_output_path(save_to_path, self.settings.allowed_output_roots)
             target.write_text(build_frontmatter(outcome), encoding="utf-8")
             saved_path = str(target)
 

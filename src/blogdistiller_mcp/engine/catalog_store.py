@@ -255,6 +255,7 @@ class CatalogService:
         keyword: str | None = None,
         sort_by: str = "default",
         output_path: str | None = None,
+        default_dir: Any = None,
     ) -> dict[str, Any]:
         """把目录缓存导出为链接清单文件（对齐桌面端「仅链接 / 标题+链接」按钮）。
 
@@ -263,6 +264,7 @@ class CatalogService:
         from pathlib import Path
 
         from ..security import validate_output_path
+        from .preferences import PreferenceStore, validate_user_chosen_output_dir
 
         filtered = filter_and_sort(
             record.articles, date_from=date_from, date_to=date_to,
@@ -282,14 +284,26 @@ class CatalogService:
         content = "\n".join(lines).rstrip() + "\n"
 
         if output_path:
-            dest = validate_output_path(output_path, self.settings.allowed_output_roots)
+            if self.settings.allow_user_chosen_output_dir:
+                p = Path(output_path).expanduser().resolve()
+                validate_user_chosen_output_dir(str(p.parent))
+                dest = p
+            else:
+                dest = validate_output_path(output_path, self.settings.allowed_output_roots)
         else:
+            prefs = PreferenceStore(self.settings.data_dir).load()
+            base_dir_str = prefs.fixed_output_dir or (str(default_dir) if default_dir else None)
+            if base_dir_str and (self.settings.allow_user_chosen_output_dir or default_dir is not None):
+                base_dir = validate_user_chosen_output_dir(base_dir_str)
+            else:
+                base_dir = self.settings.output_dir
             safe_author = re.sub(r'[\\/:*?"<>|]', "_", record.author or record.platform).strip() or "catalog"
             suffix = "链接清单" if mode == "urls_only" else "标题与链接"
-            dest = validate_output_path(
-                str(self.settings.output_dir / f"{safe_author}_{suffix}_{record.catalog_id[:8]}.txt"),
-                self.settings.allowed_output_roots,
-            )
+            target_file = base_dir / f"{safe_author}_{suffix}_{record.catalog_id[:8]}.txt"
+            if self.settings.allow_user_chosen_output_dir or default_dir is not None:
+                dest = target_file
+            else:
+                dest = validate_output_path(str(target_file), self.settings.allowed_output_roots)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8")
         return {

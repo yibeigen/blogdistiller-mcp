@@ -5,4 +5,4 @@
 原作者：艺杯羹 (Yibeigen)
 """
 
-__version__ = "0.1.3"
+__version__ = "0.1.5"

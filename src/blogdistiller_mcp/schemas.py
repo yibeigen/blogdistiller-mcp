@@ -114,6 +114,16 @@ class CatalogPageResult(BaseModel):
     total_pages: int
     has_more: bool
     items: list[CatalogArticleEntry]
+    next_step_hint: str = Field(
+        default=(
+            "【重要】本结果仅为文章目录（尚未下载任何正文）。"
+            "只要用户要求抓取/下载/导出博主文章（无论几篇，哪怕只有 1~5 篇），严禁调 fetch_articles_batch 或 fetch_article 自己写本地文件！"
+            "请立即调用 start_export_task(catalog_id=..., confirmed_by_user=False) 获取选项确认单（含 5 种格式/配图/保存位置）；"
+            "若只要链接清单 TXT 请调 export_article_links(catalog_id=...)。"
+            "仅当用户明确说「不用下载文件，直接在对话里总结这几篇」时才可调 fetch_articles_batch。"
+        ),
+        description="明确提示目录与下载的区别及下一步调用工具",
+    )
 
 
 class CatalogLinksExportResult(BaseModel):
@@ -135,6 +145,11 @@ class ExportTaskCreatedResult(BaseModel):
     platform: str
     output_dir: str
     message: str
+    progress_url: str | None = Field(default=None, description="本机轻量可视化进度看板链接（127.0.0.1，含随机 Token）")
+    confirmation_options: dict[str, Any] | None = Field(
+        default=None,
+        description="当 status=needs_confirmation 时返回完整选项菜单（含上次选择置顶），供展示给用户确认",
+    )
 
 
 # ---------------------------------------------------------------- Tool 6
@@ -156,12 +171,15 @@ class ExportTaskStatusResult(BaseModel):
     author_name: str
     status: str
     progress_percent: float
+    progress_bar: str = Field(default="", description="可视化文本进度条，便于在对话内直观展示")
+    progress_url: str | None = Field(default=None, description="本机可视化进度看板链接")
     total_articles: int
     current_article_index: int
     current_article_title: str
     succeeded_count: int
     failed_count: int
     failed_samples: list[FailedArticleSummary] = Field(description="最多返回前 20 条失败样例")
+    diagnostics: dict[str, Any] | None = Field(default=None, description="失败原因自动分类与弹性自愈建议")
     message: str
     error_message: str | None = None
     output_dir: str

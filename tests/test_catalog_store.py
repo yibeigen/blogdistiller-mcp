@@ -389,13 +389,101 @@ async def test_logout_writes_audit(auth_env, settings):
 
 
 async def test_stamp_session_adds_metadata(auth_env, settings):
-    """登录成功后 session 文件补记 _saved_at/_username（不动凭证字段）。"""
+    """登录成功后元数据独立写入 auth_meta.json，不误删知乎真实 _xsrf/_zap Cookie，但清除 _username/_saved_at。"""
     import json
-    # mock 的 sync 函数不落盘，先手工造一份"刚保存"的凭证再验证 stamp
     f = settings.data_dir / "zhihu_session.json"
-    f.write_text(json.dumps({"z_c0": "NEW_VALUE"}), encoding="utf-8")
+    f.write_text(
+        json.dumps({"z_c0": "NEW_VALUE", "_xsrf": "csrf123", "_zap": "zap456", "_username": "旧残留中文", "_saved_at": "2026-12-04"}),
+        encoding="utf-8",
+    )
     st = await auth_env.sync("zhihu", "sync_browser")
     assert st.authenticated is True
     data = json.loads(f.read_text(encoding="utf-8"))
-    assert data["z_c0"] == "NEW_VALUE"
-    assert "_saved_at" in data and data.get("_username") == "知乎用户"
+    assert data == {"z_c0": "NEW_VALUE", "_xsrf": "csrf123", "_zap": "zap456"}
+    meta = json.loads((settings.data_dir / "auth_meta.json").read_text(encoding="utf-8"))
+    assert "saved_at" in meta["zhihu"] and meta["zhihu"].get("username") == "知乎用户"
+
+
+def test_cookie_sanitizer_strips_non_ascii_metadata():
+    """仅剔除 _username/_saved_at 与非 ASCII 字段，绝不能误杀知乎真实的 _xsrf / _zap / __snaker__id Cookie。"""
+    import types
+    from blogdistiller_mcp.engine.loader import _install_cookie_sanitizers
+
+    zh = types.SimpleNamespace(
+        get_saved_zhihu_cookies=lambda: {
+            "z_c0": "abc",
+            "_xsrf": "csrf_token",
+            "_zap": "zap_id",
+            "__snaker__id": "snaker_id",
+            "_username": "艺杯羹",
+            "_saved_at": "2026-12-04",
+        }
+    )
+    wb = types.SimpleNamespace(
+        get_saved_weibo_cookies=lambda: {"SUB": "xyz", "_username": "微博昵称"}
+    )
+    _install_cookie_sanitizers(zh, wb)
+    assert zh.get_saved_zhihu_cookies() == {
+        "z_c0": "abc",
+        "_xsrf": "csrf_token",
+        "_zap": "zap_id",
+        "__snaker__id": "snaker_id",
+    }
+    assert wb.get_saved_weibo_cookies() == {"SUB": "xyz"}
+
+
+async def test_sync_guest_cookie_not_reported_as_authenticated(auth_env, settings):
+    """上游只抓到游客 Cookie（is_logged_in=False）但返回 success=True 时，MCP 绝不能谎报已登录。"""
+    import json
+
+    f = settings.data_dir / "zhihu_session.json"
+    f.write_text(json.dumps({"z_c0": "OLD_VALID", "_username": "原用户"}), encoding="utf-8")
+
+    async def guest_only():
+        return {
+            "success": True,
+            "message": "仅读取到基础游客 Cookie",
+            "user_info": {"is_logged_in": False, "has_cookie": True},
+        }
+
+    auth_env.loader.modules["zhihu_auth"].sync_local_browser_cookies = guest_only
+    st = await auth_env.sync("zhihu", "sync_browser")
+    assert st.authenticated is False
+    assert "qr_login" in (st.next_step_hint or "")
+    assert "重试 sync_browser" not in (st.next_step_hint or "")
+    assert not (settings.data_dir / "auth_history.md").exists(), "失败登录不得写虚假覆盖审计"
+
+
+async def test_failed_sync_does_not_write_rotation_audit(auth_env, settings):
+    """同步失败/取消时，不得向 auth_history.md 写入虚假的「旧凭证已被覆盖」。"""
+    import json
+
+    f = settings.data_dir / "weibo_session.json"
+    f.write_text(json.dumps({"SUB": "OLD_SUB", "_username": "原微博"}), encoding="utf-8")
+    st = await auth_env.sync("weibo", "sync_browser")
+    assert st.authenticated is False
+    assert not (settings.data_dir / "auth_history.md").exists()
+
+
+async def test_qr_login_timeout_returns_cleanly_without_killing_window(auth_env, monkeypatch):
+    """扫码耗时超过单次等待阈值时，优雅返回不抛超时异常，后台任务继续完成并保存。"""
+    import asyncio
+    import blogdistiller_mcp.engine.auth_service as auth_mod
+
+    monkeypatch.setattr(auth_mod.sys, "platform", "win32")
+    auth_env._qr_wait_seconds = 0.05
+    completed = asyncio.Event()
+
+    async def slow_zhihu_qr():
+        await asyncio.sleep(0.15)
+        completed.set()
+        return {"success": True, "message": "扫码成功", "user_info": {"is_logged_in": True, "username": "慢扫用户"}}
+
+    monkeypatch.setattr(auth_env, "_zhihu_qr_login", slow_zhihu_qr)
+    st = await auth_env.sync("zhihu", "qr_login")
+    assert st.authenticated is False
+    assert "扫码窗口已在桌面打开" in st.message
+    assert "check_auth_status" in (st.next_step_hint or "")
+    # 后台扫码任务未被取消，继续运行直至完成
+    await asyncio.wait_for(completed.wait(), timeout=2.0)
+    await auth_env.shutdown()

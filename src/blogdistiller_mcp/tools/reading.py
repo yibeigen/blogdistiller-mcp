@@ -32,9 +32,10 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
     @mcp.tool(
         name="fetch_article",
         description=(
-            "抓取单篇文章的去噪正文（Markdown）与结构化元数据。支持微信公众号/知乎/微博/简书/新浪博客/"
+            "【仅限单篇阅读】抓取单篇文章的去噪正文（Markdown）与结构化元数据。支持微信公众号/知乎/微博/简书/新浪博客/"
             "搜狐号/百家号/CSDN/51CTO/掘金/博客园与通用网页。长文自动分片（truncated + next_offset 续读），"
             "可选 save_to_path 完整落盘。单篇绝不触发博主全量溯源。"
+            "注意：若用户给出博主主页或要求批量抓取/下载博主的 N 篇文章（哪怕只有 3~5 篇），严禁循环调本工具落盘，必须改用 start_export_task！"
         ),
         annotations=ToolAnnotations(
             title="抓取单篇文章正文",
@@ -79,11 +80,12 @@ def register(mcp: MCPServer, ctx: AppContext) -> None:
     @mcp.tool(
         name="fetch_articles_batch",
         description=(
-            "批量抓取 1~20 篇文章正文（支持跨平台混合）。单篇限长 + 总字符预算双重防上下文爆炸；"
-            "超预算篇目仅返回元数据并提示用 fetch_article 单篇续读。超过 20 篇请改用 start_export_task。"
+            "【仅限对话内精读总结 1~20 条已知文章链接，严禁用于下载保存本地文件】返回截断摘要进上下文以防爆炸；"
+            "只要用户要求「抓取/下载/导出某博主的文章（哪怕只有 3~5 篇）」或提供「博主主页/合集」，"
+            "即使 ≤20 篇也严禁用本工具配合写文件代替导出，必须改用 start_export_task(..., confirmed_by_user=False)！"
         ),
         annotations=ToolAnnotations(
-            title="批量抓取多篇文章正文",
+            title="在对话中精读多篇已知文章链接（不保存文件）",
             readOnlyHint=False, destructiveHint=False,
             idempotentHint=True, openWorldHint=True,
         ),

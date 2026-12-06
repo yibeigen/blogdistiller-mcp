@@ -11,7 +11,7 @@
 
 ## 0. 阅读指引与强制约束（给执行开发 Agent 的铁律）
 
-在编写任何一行代码前，执行开发的 Agent **必须完整阅读并严格遵守**以下 10 条铁律（每一条均源自对上游真实源码和 `mcp==2.3.0` 运行时的实测审计，违反任意一条都会导致线上故障或协议崩溃）：
+在编写任何一行代码前，执行开发的 Agent **必须完整阅读并严格遵守**以下 11 条铁律（每一条均源自对上游真实源码和 `mcp==2.3.0` 运行时的实测审计或真实事故复盘，违反任意一条都会导致线上故障或协议崩溃）：
 
 1. **严禁使用 MCP SDK v1 废弃导入**：官方 Python SDK v2 已彻底删除 `mcp.server.fastmcp`。必须使用 `from mcp.server import MCPServer`、`from mcp.server.mcpserver import Context`、`from mcp.server.mcpserver.exceptions import ToolError`、`from mcp.types import ToolAnnotations, CallToolResult, TextContent`。
 2. **严禁调用已废弃的 MCP Logging API**：`ctx.info()` / `ctx.warning()` / `ctx.log()` 在 MCP 2026-07-28 规范（SEP-2577）下已弃用并触发 `MCPDeprecationWarning`。服务端诊断日志一律通过 Python `logging` 输出到 `sys.stderr`，任务进度一律通过 `await ctx.report_progress(progress, total, message)` 上报。
@@ -23,6 +23,7 @@
 8. **严禁假设当前工作目录（CWD）**：MCP Host 拉起 `stdio` 进程时 `cwd` 可能是系统目录或任意项目目录。所有数据目录、缓存库、会话文件、输出目录必须基于环境变量与绝对路径解析；调用 `WeChatScraper` 前需规避其内部硬编码的相对路径 `Path("data/checkpoints")` / `Path("data/albums")`（见第 4.4 节）。
 9. **所有新建 `httpx` 客户端必须传 `trust_env=False`**：Windows 系统代理若在 `NO_PROXY` 中含 `[::1]`，默认 `trust_env=True` 会导致 `httpx` 构造期直接抛 `InvalidURL` 崩溃（上游 v1.4.0 已全量修复，MCP 新增代码必须延续此铁律）。
 10. **严格保护凭证与文件系统安全**：Cookie / Token / `z_c0` / `SUB` / `pass_ticket` 严禁写入日志、严禁回显到 MCP Tool 返回值；所有通用 URL 抓取必须通过 SSRF 校验；所有本地落盘路径必须通过白名单根目录校验防止路径穿越。
+11. **发布门禁：本地测试通过 → 用户确认 → 才能上线**（源自 2026-12-04 v0.1.3「假成功+脏缓存」事故复盘，详见 `RETROSPECTIVE.md`）：修复/新功能的代码与回归测试通过后，必须**停在待验收状态**，向用户报告改动点与验证证据并等待用户本地实测；用户明确确认没有问题之后，才允许 bump 版本出包、更新官网版本号/下载链接/更新日志、部署上线、git 提交推送。用户未确认前，严禁预先修改官网源码中的版本信息或执行任何发布动作（包括仅本地构建的"预发布"）。
 
 ---
 

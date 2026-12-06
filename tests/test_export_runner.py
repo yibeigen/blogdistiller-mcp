@@ -492,3 +492,165 @@ async def test_shutdown_cancels_running(export_env):
     await export_env.runner.shutdown()
     assert export_env.tm.tasks[res["task_id"]].status == St.CANCELLED
     assert export_env.runner._monitors == {}
+
+
+async def test_article_urls_ssrf_rejected(export_env):
+    """article_urls 路径必须执行 SSRF 校验，拒绝私网/回环地址（铁律 10）。"""
+    with pytest.raises(ToolError, match="内网|安全"):
+        await export_env.runner.start(
+            target=None,
+            platform="custom_urls",
+            article_urls=["http://127.0.0.1/secret"],
+            export_formats=["md"],
+        )
+
+
+async def test_export_keyword_filter_on_catalog_and_target(export_env):
+    """start_export_task 的 keyword 参数在 catalog_id 与 target 两条路径均生效。"""
+    store = CatalogStore()
+    articles = [
+        {"id": "1", "title": "RAG 架构实战", "url": "https://zhuanlan.zhihu.com/p/1", "publish_time": "2026-01-01"},
+        {"id": "2", "title": "散文随笔", "url": "https://zhuanlan.zhihu.com/p/2", "publish_time": "2026-01-02"},
+        {"id": "3", "title": "深入理解 rag 检索", "url": "https://zhuanlan.zhihu.com/p/3", "publish_time": "2026-01-03"},
+    ]
+    rec = CatalogRecord(
+        catalog_id="cat_kw1234", platform="zhihu", target="https://www.zhihu.com/people/demo",
+        author="演示博主", category_name=None, declared_count=3, truncated=False,
+        explanation=None, articles=articles,
+    )
+    store.put(rec)
+
+    async def fake_discover(*a, **kw):
+        return rec
+
+    export_env.ctx.catalog_store = types.SimpleNamespace(
+        get_record=lambda cid: store.get(cid),
+        discover=fake_discover,
+    )
+    r1 = await export_env.runner.start(
+        target=None, platform="auto", catalog_id="cat_kw1234",
+        export_formats=["md"], keyword="RAG",
+    )
+    req1 = export_env.tm.requests[r1["task_id"]]
+    assert [a["id"] for a in req1.articles_meta] == ["1", "3"]
+    await export_env.runner.status(r1["task_id"], wait_seconds=3)
+
+    r2 = await export_env.runner.start(
+        target="https://www.zhihu.com/people/demo", platform="zhihu",
+        export_formats=["md"], keyword="rag",
+    )
+    req2 = export_env.tm.requests[r2["task_id"]]
+    assert [a["id"] for a in req2.articles_meta] == ["1", "3"]
+    await export_env.runner.shutdown()
+
+
+async def test_retry_once_survives_decision_event_race(export_env):
+    """复现上游先 broadcast 再建 decision_events 的竞态：首次 handle_decision 返回 False 时，
+    retry_once 不得提前消耗重试额度而退化成 skip_and_export。"""
+    export_env.tm.fail_on_retry = False
+    orig_handle = export_env.tm.handle_decision
+    calls = 0
+
+    async def racy_handle(task_id, action):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            export_env.tm.decisions_seen.append((task_id, f"missed:{action}"))
+            return False
+        return await orig_handle(task_id, action)
+
+    export_env.tm.handle_decision = racy_handle
+    res = await export_env.runner.start(
+        target="https://blog.csdn.net/foo", platform="csdn",
+        export_formats=["md"], on_partial_failure="retry_once",
+    )
+    st = await export_env.runner.status(res["task_id"], wait_seconds=5)
+    assert st["status"] == "completed"
+    actions = [a for t, a in export_env.tm.decisions_seen if t == res["task_id"]]
+    assert "missed:retry_failed" in actions
+    assert "retry_failed" in actions
+    assert "skip_and_export" not in actions, "首次未送达时应重发 retry_failed，而不是退化为 skip_and_export"
+
+
+async def test_resume_incomplete_respects_concurrency_limit(export_env):
+    """并发已满时 resume_incomplete 必须先拒绝，不得先启动上游任务再卡死信号量。"""
+    async def slow_run(tid, request):
+        export_env.tm.tasks[tid].status = St.SCRAPING
+        await asyncio.sleep(30)
+
+    export_env.tm._run = slow_run
+    resumed_called = []
+    orig_resume = export_env.tm.resume_incomplete_task
+
+    def spy_resume(tid, client_id=None):
+        resumed_called.append(tid)
+        return orig_resume(tid, client_id=client_id)
+
+    export_env.tm.resume_incomplete_task = spy_resume
+    for i in range(export_env.settings.max_export_jobs):
+        await export_env.runner.start(target=f"https://blog.csdn.net/u{i}", platform="csdn", export_formats=["md"])
+
+    with pytest.raises(ToolError, match="上限"):
+        await export_env.runner.control("resume_incomplete", "old0001")
+    assert resumed_called == [], "并发满时绝不能调用上游 resume_incomplete_task"
+    await export_env.runner.shutdown()
+
+
+async def test_article_urls_extracts_juejin_and_jianshu_real_ids(export_env):
+    """直传 article_urls 时必须提取掘金数字 ID 与简书文章 slug，不能用假 mcp_1 导致 API 失败。"""
+    r1 = await export_env.runner.start(
+        target=None, platform="auto",
+        article_urls=["https://juejin.cn/post/7300000000000000001"],
+        export_formats=["md"],
+    )
+    req1 = export_env.tm.requests[r1["task_id"]]
+    assert req1.platform == "juejin"
+    assert req1.articles_meta[0]["id"] == "7300000000000000001"
+    await export_env.runner.status(r1["task_id"], wait_seconds=3)
+
+    r2 = await export_env.runner.start(
+        target=None, platform="auto",
+        article_urls=["https://www.jianshu.com/p/abcdef123456"],
+        export_formats=["md"],
+    )
+    req2 = export_env.tm.requests[r2["task_id"]]
+    assert req2.platform == "jianshu"
+    assert req2.articles_meta[0]["id"] == "abcdef123456"
+    await export_env.runner.shutdown()
+
+
+async def test_multi_url_target_platform_detection(export_env):
+    """多行 URL 除微信多合集外一律归 custom_urls，与上游 TaskManager._detect_platform 一致。"""
+    from blogdistiller_mcp.engine.export_runner import _detect_target_platform
+
+    assert _detect_target_platform(
+        "https://blog.csdn.net/a/article/details/1\nhttps://blog.csdn.net/b/article/details/2"
+    ) == "custom_urls"
+    assert _detect_target_platform(
+        "https://mp.weixin.qq.com/mp/appmsgalbum?album_id=1\nhttps://mp.weixin.qq.com/mp/appmsgalbum?album_id=2"
+    ) == "wechat"
+    assert _detect_target_platform("https://www.zhihu.com/people/yibeigen") == "zhihu"
+
+
+async def test_export_sort_by_newest_takes_latest_articles(export_env):
+    """sort_by='newest' + max_articles=2 必须先按时间倒序再切片，准确抓到最新篇目。"""
+    store = CatalogStore()
+    articles = [
+        {"id": "old", "title": "最早文章", "url": "https://zhuanlan.zhihu.com/p/1", "publish_time": "2024-01-01"},
+        {"id": "mid", "title": "中间文章", "url": "https://zhuanlan.zhihu.com/p/2", "publish_time": "2025-06-01"},
+        {"id": "new", "title": "最新文章", "url": "https://zhuanlan.zhihu.com/p/3", "publish_time": "2026-12-05"},
+    ]
+    rec = CatalogRecord(
+        catalog_id="cat_sort12", platform="zhihu", target="https://www.zhihu.com/people/demo",
+        author="博主", category_name=None, declared_count=3, truncated=False,
+        explanation=None, articles=articles,
+    )
+    store.put(rec)
+    export_env.ctx.catalog_store = types.SimpleNamespace(get_record=lambda cid: store.get(cid))
+    res = await export_env.runner.start(
+        target=None, platform="auto", catalog_id="cat_sort12",
+        export_formats=["md"], sort_by="newest", max_articles=2,
+    )
+    req = export_env.tm.requests[res["task_id"]]
+    assert [a["id"] for a in req.articles_meta] == ["new", "mid"]
+    await export_env.runner.shutdown()

@@ -15,15 +15,32 @@ from .context import AppContext
 logger = logging.getLogger("blogdistiller.server")
 
 INSTRUCTIONS = (
-    "博萃（BlogDistiller）本地优先多平台博文抓取与归档工具，支持微信公众号、知乎、微博、"
+    "博萃（BlogDistiller）本地优先多平台博文抓取、批量下载与归档工具，支持微信公众号、知乎、微博、"
     "简书、新浪博客、搜狐号、百家号、CSDN、掘金、博客园、51CTO 及通用网页。\n"
-    "推荐工作流：\n"
-    "1. 读单篇文章直接调 fetch_article；读 2~20 篇调 fetch_articles_batch。\n"
-    "2. 浏览博主/合集全量文章，先调 list_author_articles 分页检目录，再按需抓单篇或批量导出。\n"
-    "3. 批量导出 Markdown/PDF/Word/HTML/ZIP 属于长耗时任务，请调 start_export_task 后轮询 get_export_task。\n"
-    "4. 知乎全量主页或微博遇权限拦截时，先调 check_auth_status，再按需调 sync_platform_auth。\n"
-    "5. 批量检索/导出需一次性激活（与桌面客户端互通）：提示未激活时，引导用户到微信公众号【艺杯羹】"
-    "发送「文章」免费领 4 位口令，再调 activate_software；单篇抓取与缓存检索无需激活。"
+    "核心工作流（必须严格遵守）：\n"
+    "1. 单篇/少量仅在对话内阅读（用户直接给出 1~20 条具体文章链接并要求「在对话里读/总结」，且不保存文件）：\n"
+    "   - 读 1 篇调 fetch_article；读 2~20 篇具体文章链接调 fetch_articles_batch。\n"
+    "   - 【严禁偷跑绕过导出流程】只要用户给出「博主主页/合集链接」或要求「抓取/下载/保存某博主的文章（无论 3 篇、5 篇还是全部，哪怕本地已有旧目录文件）」，\n"
+    "     绝不许用 fetch_articles_batch 或 fetch_article 循环再自己调用编辑器/命令行写 .md 文件！\n"
+    "     无论几篇（哪怕只要最新 5 篇），一律必须走第 3 条 start_export_task(..., confirmed_by_user=False) 先让用户选格式/图片/保存位置再导出落盘。\n"
+    "2. 严格区分「看目录」与「批量下载正文」：\n"
+    "   - list_author_articles【仅查目录，不下载正文】：返回文章标题/链接列表与 catalog_id。\n"
+    "   - export_article_links【仅导出链接清单 TXT，不抓正文】：用户只要文章链接不要正文时调用（支持直接传 target 或复用 catalog_id；可选 titles_and_urls 标题+链接 / urls_only 纯链接）。\n"
+    "   - start_export_task【真正批量下载并导出正文落盘】：下载博主/合集文章为 Markdown/PDF/Word/HTML/TXT + ZIP，启动后必须用 get_export_task(task_id, wait_seconds=15) 轮询直到 completed，并汇报 files 中的真实本地绝对路径。\n"
+    "3. 批量下载/爬取博主必须先确认选项（硬门禁，绝不私自按默认 Markdown 开下）：\n"
+    "   - 每次用户说「抓取/下载/导出/爬取博主」，即使已指定内容类型（如只要文章），只要用户未同时写全【格式、图片样式、保存位置】三项，\n"
+    "     必须先调用 start_export_task(..., confirmed_by_user=False) 获取选项确认单（系统会自动把「使用上一次配置」排在第一位），把以下选项清晰列给用户选：\n"
+    "     ⭐ 快捷选项：使用上一次配置（如存在历史记录，放最前面，一眼看懂）；\n"
+    "     ① 导出格式 export_formats（桌面端 5 大格式必须全部列出，绝不可漏掉 HTML！若客户端弹窗每题限 4 个选项，必须在文字里补全第 5 个）：PDF 电子书 (pdf) / Markdown 知识库 (md) / 单文件离线网页 (html) / Word 文档 (docx) / 纯文本 TXT (txt)（可多选，自动附 ZIP）；或只要文章链接清单（走 export_article_links）；\n"
+    "     ② 配图样式 image_mode：压缩图（推荐，深度压缩省体积）/ 高清原图 / 不配图（上次选择排第一）；\n"
+    "     ③ 保存位置 output_dir：上次或固定保存位置优先，其次默认当前工作区文件夹，也可自由指定任意路径，并支持设为固定保存位置（save_as_fixed_dir=True）或改回当前文件夹（reset_fixed_dir=True）。\n"
+    "   - 用户回复选择后，立即带 confirmed_by_user=True 启动下载，把返回的本机可视化进度看板链接（progress_url）与实时进度条（progress_bar）展示给用户，并轮询 get_export_task 至 completed。\n"
+    "   - 弹性自愈：默认 on_partial_failure=retry_once 自动重试偶发失败；完成后务必阅读 diagnostics，若提示登录失效则引导扫码，若提示单篇风控/超时可主动帮用户用 fetch_article(url, force_refresh=True) 补抓。\n"
+    "4. 知乎/微博登录态（扫码优先，禁走弯路）：\n"
+    "   - 先调 check_auth_status。未登录时征得用户同意后直接调 sync_platform_auth(platform, method=\"qr_login\") 弹窗扫码（优先复用本机 Edge/Chrome，无需安装 Chromium 内核）。\n"
+    "   - sync_browser 仅在用户明确要求同步浏览器时使用；失败一次立即转 qr_login，绝不反复重试。\n"
+    "   - 严禁要求用户粘贴 Cookie；严禁为绕开登录/激活走匿名浏览或公开接口。\n"
+    "5. 一次性免费激活：批量检索/导出链接/批量下载需一次性激活（与桌面端互通）；提示未激活时，读取 blogdistiller://activation/qrcode 展示公众号二维码，引导用户微信搜索公众号【艺杯羹】发「文章」免费领 4 位口令，再调 activate_software。单篇抓取与缓存检索无需激活。"
 )
 
 
@@ -62,6 +79,8 @@ def build_server(settings: Settings | None = None, ctx: AppContext | None = None
         try:
             yield {"app": ctx}
         finally:
+            if ctx.auth_service is not None:
+                await ctx.auth_service.shutdown()
             if ctx.export_runner is not None:
                 await ctx.export_runner.shutdown()
 

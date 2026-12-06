@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from typing import Any
@@ -25,16 +26,18 @@ def _sanitize_message(msg: Any) -> str:
 
 
 class AuthService:
-    def __init__(self, loader: EngineLoader):
+    def __init__(self, loader: EngineLoader, qr_wait_seconds: float = 45.0):
         self.loader = loader
+        #: 扫码单次工具调用最多同步等待秒数（低于客户端 60s 超时）；超时不关窗口，后台继续等待完成
+        self._qr_wait_seconds = qr_wait_seconds
+        self._qr_tasks: dict[str, asyncio.Task] = {}
 
     # ------------------------------------------------------------------
-    def _audit_rotation(self, platform: str, reason: str) -> None:
-        """凭证轮换审计：新凭证覆盖旧凭证前，把旧凭证的脱敏元数据追加到本地
-        Markdown 审计文档（data/auth_history.md）。只记时间与账号名，
-        绝不写入任何凭证本体——磁盘上不残留失效凭证明文。
-        """
-        import datetime
+    def _meta_file(self, session_file) -> Any:
+        return session_file.parent / "auth_meta.json"
+
+    def _snapshot_rotation(self, platform: str) -> dict[str, Any] | None:
+        """登录覆盖前先在内存拍一份旧凭证脱敏快照；仅当新登录确认成功时才落盘审计。"""
         import json
 
         try:
@@ -45,14 +48,44 @@ class AuthService:
                 session_file = self.loader.module("weibo_auth").WEIBO_AUTH_FILE
                 key = "SUB"
             if not session_file.exists():
-                return  # 首次登录，无旧凭证可审计
+                return None
             old = json.loads(session_file.read_text(encoding="utf-8"))
             if not isinstance(old, dict) or key not in old:
-                return
-            username = old.get("_username") or old.get("username") or "（未记录账号名）"
-            saved_at = old.get("_saved_at") or "（旧版格式，无保存时间）"
+                return None
+            meta_entry: dict[str, Any] = {}
+            meta_path = self._meta_file(session_file)
+            if meta_path.is_file():
+                try:
+                    loaded_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded_meta, dict) and isinstance(loaded_meta.get(platform), dict):
+                        meta_entry = loaded_meta[platform]
+                except (OSError, ValueError):
+                    pass
+            username = (
+                meta_entry.get("username")
+                or old.get("_username")
+                or old.get("username")
+                or "（未记录账号名）"
+            )
+            saved_at = meta_entry.get("saved_at") or old.get("_saved_at") or "（旧版格式，无保存时间）"
+            return {
+                "audit_file": session_file.parent / "auth_history.md",
+                "username": username,
+                "saved_at": saved_at,
+            }
+        except Exception as exc:
+            logger.debug("读取旧凭证审计快照失败（忽略）：%s", exc)
+            return None
+
+    def _write_rotation_audit(self, snapshot: dict[str, Any] | None, platform: str, reason: str) -> None:
+        """把已确认被覆盖/注销的旧凭证脱敏元数据追加到本地 data/auth_history.md。"""
+        if not snapshot:
+            return
+        import datetime
+
+        try:
             now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            audit_file = session_file.parent / "auth_history.md"
+            audit_file = snapshot["audit_file"]
             header = "" if audit_file.exists() else (
                 "# 博萃登录凭证轮换记录\n\n"
                 "> 生效凭证保存在同目录 zhihu_session.json / weibo_session.json（新凭证覆盖旧凭证）。\n"
@@ -60,18 +93,26 @@ class AuthService:
                 "| 时间 | 平台 | 事件 | 账号 | 原凭证保存于 |\n"
                 "| :--- | :--- | :--- | :--- | :--- |\n"
             )
-            line = f"| {now} | {platform} | {reason}，旧凭证已被覆盖 | {username} | {saved_at} |\n"
+            line = (
+                f"| {now} | {platform} | {reason}，旧凭证已被覆盖 | "
+                f"{snapshot['username']} | {snapshot['saved_at']} |\n"
+            )
             with open(audit_file, "a", encoding="utf-8") as f:
                 if header:
                     f.write(header)
                 f.write(line)
         except Exception as exc:
-            # 审计失败绝不阻塞登录主流程
             logger.debug("凭证轮换审计写入失败（忽略）：%s", exc)
 
+    def _audit_rotation(self, platform: str, reason: str) -> None:
+        """兼容入口：立即拍快照并落盘（供注销等已确定生效的动作使用）。"""
+        self._write_rotation_audit(self._snapshot_rotation(platform), platform, reason)
+
     def _stamp_session(self, platform: str, username: str | None) -> None:
-        """给刚保存的 session 文件补记脱敏元数据（保存时间/账号名），
-        供下次轮换审计引用；不改动任何凭证字段。"""
+        """把脱敏元数据（保存时间/账号名）独立保存到 data/auth_meta.json，
+        绝不往 zhihu_session.json / weibo_session.json 写入中文等非 ASCII 字段，
+        防止上游 httpx 把整个 session 字典当 Cookie 塞进请求头时抛 UnicodeEncodeError。
+        若旧版 session 文件里残留了 _ 开头字段，顺手清理干净。"""
         import datetime
         import json
 
@@ -84,12 +125,27 @@ class AuthService:
                 return
             data = json.loads(session_file.read_text(encoding="utf-8"))
             if isinstance(data, dict):
-                data["_saved_at"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                if username:
-                    data["_username"] = username
-                session_file.write_text(
-                    json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
+                from .loader import INTERNAL_SESSION_META_KEYS
+
+                cleaned = {k: v for k, v in data.items() if str(k) not in INTERNAL_SESSION_META_KEYS}
+                if len(cleaned) != len(data):
+                    session_file.write_text(
+                        json.dumps(cleaned, ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
+            meta_path = self._meta_file(session_file)
+            all_meta: dict[str, Any] = {}
+            if meta_path.is_file():
+                try:
+                    loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        all_meta = loaded
+                except (OSError, ValueError):
+                    all_meta = {}
+            entry: dict[str, Any] = {"saved_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+            if username:
+                entry["username"] = username
+            all_meta[platform] = entry
+            meta_path.write_text(json.dumps(all_meta, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception as exc:
             logger.debug("session 元数据补记失败（忽略）：%s", exc)
 
@@ -151,6 +207,43 @@ class AuthService:
         return [await self.check(p) for p in ("zhihu", "weibo", "wechat")]
 
     # ------------------------------------------------------------------
+    def _finalize_sync_result(
+        self,
+        platform: str,
+        method: str,
+        res: dict[str, Any],
+        old_snapshot: dict[str, Any] | None,
+    ) -> PlatformAuthStatus:
+        user_info = res.get("user_info") or {}
+        # 防假成功：上游读到游客 Cookie 或知乎跳离 signin 但未签发 z_c0 时可能返回 success=True，
+        # 只要 user_info 明确标注未登录，一律判失败，绝不谎报 authenticated=True。
+        explicit_false = (
+            user_info.get("is_logged_in") is False
+            or user_info.get("authenticated") is False
+        )
+        success = bool(res.get("success")) and not explicit_false
+        username = user_info.get("username") or user_info.get("user_name")
+        message = _sanitize_message(res.get("message"))
+        if success:
+            self._write_rotation_audit(old_snapshot, platform, f"{method} 重新登录")
+            self._stamp_session(platform, username)
+            return PlatformAuthStatus(
+                platform=platform, authenticated=True, username=username,
+                message=message or f"{platform} 登录态同步成功",
+            )
+        if explicit_false and res.get("success"):
+            message = message or f"{platform} 仅获取到游客态或未验证通过的凭证，尚未真正登录"
+        # 同步失败：扫码优先，绝不引导重试 sync_browser
+        return PlatformAuthStatus(
+            platform=platform, authenticated=False, username=None,
+            message=message or f"{platform} 登录未完成或未检测到有效登录态",
+            next_step_hint=(
+                f"推荐直接调用 sync_platform_auth(platform=\"{platform}\", method=\"qr_login\") 弹窗扫码登录"
+                "（优先复用本机 Edge/Chrome，无需安装 Chromium）；"
+                "新版浏览器加密与文件锁会导致 sync_browser 大概率失败，不要重复尝试 sync_browser"
+            ),
+        )
+
     async def sync(self, platform: str, method: str) -> PlatformAuthStatus:
         if platform not in ("zhihu", "weibo"):
             raise ToolError("sync_platform_auth 目前仅支持 zhihu 与 weibo")
@@ -164,12 +257,12 @@ class AuthService:
         if method == "qr_login" and sys.platform not in ("win32", "darwin"):
             raise ToolError(
                 "扫码登录需要在带图形界面的本机运行（会弹出浏览器窗口），无头服务器不可用；"
-                "请改用 method=\"sync_browser\" 或在有桌面的机器上操作"
+                "请在有桌面的机器上扫码登录"
             )
 
         if platform == "zhihu":
             mod = self.loader.module("zhihu_auth")
-            fn = mod.sync_local_browser_cookies if method == "sync_browser" else mod.launch_zhihu_qr_login
+            fn = mod.sync_local_browser_cookies if method == "sync_browser" else self._zhihu_qr_login
         else:
             mod = self.loader.module("weibo_auth")
             if method == "qr_login":
@@ -180,33 +273,152 @@ class AuthService:
             else:
                 fn = mod.sync_local_weibo_cookies
 
+        if method == "qr_login":
+            return await self._sync_qr_timeout_safe(platform, fn)
+
+        old_snapshot = self._snapshot_rotation(platform)
         try:
             with suppress_stdout_to_stderr():
-                # 轮换审计：若本次将覆盖已有凭证，先记录旧凭证脱敏元数据
-                self._audit_rotation(platform, f"{method} 重新登录")
                 res = await fn()
         except Exception as exc:
             raise ToolError(f"同步 {platform} 登录态失败：{redact_secrets(str(exc))}") from exc
+        return self._finalize_sync_result(platform, method, res, old_snapshot)
 
-        success = bool(res.get("success"))
-        user_info = res.get("user_info") or {}
-        username = user_info.get("username") or user_info.get("user_name")
-        message = _sanitize_message(res.get("message"))
-        if success:
-            self._stamp_session(platform, username)
+    async def _sync_qr_timeout_safe(self, platform: str, fn) -> PlatformAuthStatus:
+        """防 MCP 客户端 30~60s 工具调用超时：后台执行扫码，单次同步最多等 _qr_wait_seconds。
+
+        用户在窗口内快速扫码完成 -> 一次返回 authenticated=True；
+        超过等待阈值仍未扫完 -> 不报错、不关浏览器窗口，后台继续等待（最长 180s）并在扫完后自动落盘，
+        提示用户扫完后调用 check_auth_status 复核。
+        """
+        existing = self._qr_tasks.get(platform)
+        if existing is None or existing.done():
+            old_snapshot = self._snapshot_rotation(platform)
+
+            async def _runner() -> PlatformAuthStatus:
+                try:
+                    with suppress_stdout_to_stderr():
+                        res = await fn()
+                except Exception as exc:
+                    raise ToolError(f"同步 {platform} 登录态失败：{redact_secrets(str(exc))}") from exc
+                return self._finalize_sync_result(platform, "qr_login", res, old_snapshot)
+
+            existing = asyncio.create_task(_runner())
+            self._qr_tasks[platform] = existing
+
+        try:
+            status = await asyncio.wait_for(asyncio.shield(existing), timeout=self._qr_wait_seconds)
+            self._qr_tasks.pop(platform, None)
+            return status
+        except asyncio.TimeoutError:
             return PlatformAuthStatus(
-                platform=platform, authenticated=True, username=username,
-                message=message or f"{platform} 登录态同步成功",
+                platform=platform,
+                authenticated=False,
+                username=None,
+                message=(
+                    f"{platform} 扫码窗口已在桌面打开，仍在等待扫码（窗口会继续保持打开最长 3 分钟，"
+                    "扫完后凭证会自动保存，无需重新弹窗）。"
+                ),
+                next_step_hint=(
+                    f"请等待用户在桌面浏览器完成扫码并确认后，调用 check_auth_status(platform=\"{platform}\") "
+                    "核验登录态，再继续抓取"
+                ),
             )
-        # 同步失败：如实转达原因 + 下一步建议（不回显任何凭据）
-        return PlatformAuthStatus(
-            platform=platform, authenticated=False, username=None,
-            message=message or "同步失败：未在本机浏览器中找到有效登录态",
-            next_step_hint=(
-                "请先在本机 Edge/Chrome 登录该平台后重试 sync_browser，"
-                "或改用 method=\"qr_login\" 扫码登录"
-            ),
-        )
+
+    async def shutdown(self) -> None:
+        """lifespan 关闭：清理尚未结束的后台扫码任务。"""
+        for task in list(self._qr_tasks.values()):
+            if not task.done():
+                task.cancel()
+        for task in list(self._qr_tasks.values()):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._qr_tasks.clear()
+
+    async def _zhihu_qr_login(self) -> dict[str, Any]:
+        """知乎扫码登录（修复上游跳离 signin 无 z_c0 仍判成功的假成功缺陷）。
+
+        优先复用系统 Edge/Chrome（无需安装 Chromium），必须检测到 z_c0 才保存，
+        并调用 check_zhihu_auth_status 现场验证真实登录态。
+        """
+        mod = self.loader.module("zhihu_auth")
+
+        def _run() -> dict[str, Any]:
+            import time
+
+            from playwright.sync_api import sync_playwright
+
+            try:
+                with sync_playwright() as p:
+                    launch_args = [
+                        "--window-size=920,720",
+                        "--window-position=200,100",
+                        "--disable-blink-features=AutomationControlled",
+                    ]
+                    browser = None
+                    for ch in ("msedge", "chrome", None):
+                        try:
+                            browser = (
+                                p.chromium.launch(channel=ch, headless=False, args=launch_args)
+                                if ch else p.chromium.launch(headless=False, args=launch_args)
+                            )
+                            break
+                        except Exception:
+                            continue
+                    if browser is None:
+                        return {
+                            "success": False,
+                            "message": "本机未检测到 Edge / Chrome / Chromium 浏览器，无法弹出知乎扫码窗口",
+                        }
+                    cctx = browser.new_context(
+                        user_agent=(
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                            "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"
+                        ),
+                        viewport={"width": 880, "height": 680},
+                    )
+                    page = cctx.new_page()
+                    page.add_init_script(
+                        "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
+                    )
+                    page.goto("https://www.zhihu.com/signin", wait_until="domcontentloaded", timeout=45000)
+                    try:
+                        page.bring_to_front()
+                    except Exception:
+                        pass
+                    result: dict[str, Any] = {"success": False, "message": "登录超时或用户取消了登录窗口"}
+                    for _ in range(180):
+                        time.sleep(1)
+                        try:
+                            all_cookies = cctx.cookies()
+                        except Exception:
+                            break  # 用户关闭了窗口
+                        cd = {
+                            c["name"]: c["value"]
+                            for c in all_cookies
+                            if ".zhihu.com" in c.get("domain", "")
+                        }
+                        # 严格要求拿到 z_c0 才算登录成功，避免跳安全验证页触发假成功
+                        if "z_c0" in cd:
+                            mod.save_zhihu_cookies(cd)
+                            result = {"success": True, "message": "知乎扫码登录成功，凭证已保存！"}
+                            break
+                    try:
+                        browser.close()
+                    except Exception:
+                        pass
+                    return result
+            except Exception as exc:
+                return {"success": False, "message": f"启动知乎扫码登录失败: {exc}"}
+
+        with suppress_stdout_to_stderr():
+            res = await asyncio.to_thread(_run)
+        if res.get("success"):
+            with suppress_stdout_to_stderr():
+                res["user_info"] = await mod.check_zhihu_auth_status()
+        return res
 
     async def _weibo_mobile_qr_login(self) -> dict[str, Any]:
         """微博移动端 SSO 扫码登录（修复上游桌面页 SUB 无效缺陷）。

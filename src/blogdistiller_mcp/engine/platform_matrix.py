@@ -52,7 +52,7 @@ PLATFORM_CAPABILITIES: list[PlatformCapability] = [
         supports_single_article=True, supports_author_catalog=True,
         requires_playwright=True, auth_requirement="none",
         url_examples=["https://baijiahao.baidu.com/s?id=1234567890", "https://author.baidu.com/home?app_id=123456"],
-        notes="免登录；httpx 被 TLS 指纹拦截时自动 Playwright 兜底，需要本机 Chromium。",
+        notes="免登录；httpx 被 TLS 指纹拦截时自动浏览器兜底（优先复用本机 Edge/Chrome，无需额外安装 Chromium）。",
     ),
     PlatformCapability(
         id="csdn", name="CSDN", category="技术社区",

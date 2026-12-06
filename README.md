@@ -112,8 +112,8 @@ git clone https://github.com/yibeigen/wechat-article-exporter.git ~/.blogdistill
 # 验证：能打印 help 只说明外壳装好了，真实可用性看下面「自检」
 uv tool run blogdistiller-mcp --help
 
-# 可选：知乎 / 百家号 / 51CTO / 掘金的浏览器兜底
-uv tool run --from blogdistiller-mcp playwright install chromium
+# 可选：优先复用本机 Edge/Chrome；仅当本机两者皆无时才需安装 Chromium
+# uv tool run --from blogdistiller-mcp playwright install chromium
 ```
 
 从源码目录安装（开发用）：
@@ -260,7 +260,7 @@ will use the installed version"。
 「安装成功但没有 doctor」的假象。这不是安装包本身的问题。
 
 ```bash
-uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.3-py3-none-any.whl" blogdistiller-mcp
+uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/blogdistiller_mcp-0.1.5-py3-none-any.whl" blogdistiller-mcp
 ```
 
 - `--refresh` 强制重新下载并刷新缓存，`--reinstall` 覆盖旧安装；
@@ -274,15 +274,15 @@ uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/
 | :--- | :--- |
 | `list_platforms` | 平台能力矩阵与本机环境状态 |
 | `fetch_article` | 单篇正文直取（去噪 Markdown + 元数据；分片续读 / 完整落盘） |
-| `fetch_articles_batch` | 1~20 篇批量精读（字符预算防上下文爆炸） |
+| `fetch_articles_batch` | 1~20 篇对话内精读总结（字符预算防爆，不代替导出落盘） |
 | `list_author_articles` | 博主/合集目录检索（服务端分页缓存 catalog_id） |
-| `export_article_links` | 目录链接清单导出 TXT（仅链接 / 标题+链接，零网络秒级） |
-| `start_export_task` | 异步批量导出 MD/PDF/Word/HTML/TXT + ZIP |
-| `get_export_task` | 查询进度与产物本地真实路径（支持短等待） |
+| `export_article_links` | 目录链接清单导出 TXT（支持 catalog_id 或直传 target，零网络/秒级） |
+| `start_export_task` | 异步批量下载导出（选项确认硬门禁 + 5 格式/ZIP + 本机进度看板） |
+| `get_export_task` | 查询实时进度条、可视化看板链接、自愈诊断与产物真实路径 |
 | `control_export_task` | 暂停/恢复/取消/截断导出/中断续跑管理 |
 | `check_auth_status` | 检查知乎/微博/微信登录态（严格脱敏） |
-| `sync_platform_auth` | 本机浏览器 Cookie 同步 / 扫码登录 / 注销 |
-| `search_cached_articles` | 本地历史文章零网络检索 |
+| `sync_platform_auth` | 知乎/微博官方扫码登录（推荐，复用系统 Edge/Chrome）/ 注销 |
+| `search_cached_articles` | 本地历史文章零网络检索（自动排除占位脏缓存） |
 | `activate_software` | 一次性激活批量检索/导出（口令与桌面客户端互通，永久有效） |
 
 **激活说明**：批量检索与导出需一次性激活（防滥用门槛，与桌面客户端同款口令）。
