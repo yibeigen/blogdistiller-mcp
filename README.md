@@ -4,6 +4,7 @@
 >
 > 本地优先（Local-First）架构，数据与登录态全部留在你自己电脑。一次接入，即可在 **WorkBuddy、Trae、Qoder**、Cherry Studio、Claude、Cursor、Dify、FastGPT 等全部支持 MCP 的 AI 客户端中使用。
 
+- **官网文档**：[doc.yibeigen.cn](https://doc.yibeigen.cn)（一键装机 Prompt / 工具手册 / 安装包下载）
 - **上游核心引擎**：[wechat-article-exporter](https://github.com/yibeigen/wechat-article-exporter)（BlogDistiller · 博萃）
 - **原作者 / 公众号**：艺杯羹 (Yibeigen) · 微信搜索【艺杯羹】
 - **协议**：[MIT](LICENSE)
@@ -35,6 +36,36 @@
 | 掘金 | ✅（官方 API 优先） | ✅ | 免登录 |
 | 博客园 | ✅ | ✅ | 免登录 |
 | 通用网页 | ✅（兜底解析） | — | 免登录 |
+
+## 3 步快速上手（真实使用流程）
+
+### 第 1 步：把装机指令复制给你的 AI 客户端
+
+打开官网 [doc.yibeigen.cn/agent](https://doc.yibeigen.cn/agent/)（或直接复制下文「方式一」提示词），粘贴给 **Trae / WorkBuddy / Qoder / Cherry Studio / Cursor / Claude**，Agent 会自动完成环境检查、安装包拉取、上游引擎部署与 `doctor` 自检：
+
+![官网一句话装好界面（doc.yibeigen.cn/agent）](docs/images/01-agent-setup.png)
+
+### 第 2 步：用自然语言下达抓取需求，确认选项后再开始
+
+接好 MCP 后，在客户端的 **Agent / 智能体模式**下直接发链接即可：
+
+- **单篇阅读**：`帮我抓取这篇文章总结重点：<文章链接>`
+- **仅导链接清单**：`帮我导出这个博主所有文章链接存成 TXT：<主页链接>`（零正文抓取，秒级完成）
+- **批量下载归档**：`用博萃 MCP 批量下载 https://www.zhihu.com/people/yibeigen 全部文章`
+
+> **安全防误触流程**：
+> 1. 若目标需要完整目录权限（如知乎全量 / 微博长文），系统会优先调起本机扫码登录（复用系统 Edge/Chrome，无需额外下载 Chromium）；
+> 2. 检索到博主文章目录后，MCP 会先弹出/列出 **「选项确认单」**（自动把你上一次用过的 **导出格式** `PDF / MD / HTML / DOCX / TXT`、**配图模式** `压缩图 / 原图 / 无图` 和 **保存位置** `默认当前工作区目录` 置顶），由你确认后再启动下载。
+
+### 第 3 步：打开本机实时进度看板，完成导出并查看诊断
+
+任务启动后，MCP 会自动在浏览器打开纯本机轻量进度页（`127.0.0.1` 随机端口 + 一次性 Token 鉴权，不传公网）。可实时看到当前阶段、60fps 平滑进度条、单篇实时流水，也可随时点击 **暂停 / 恢复 / 截断并立即导出 / 打开保存文件夹**：
+
+![实机批量下载知乎博主时的本机实时进度看板（抓取正文中）](docs/images/02-progress-running.png)
+
+导出结束后，看板自动汇总成功篇数与已落盘文件（支持 `.md` / `.pdf` / `.html` / `.docx` / `.txt` 与归档 `.zip`）；若遇个别文章受防盗链或风控限制导致自动重试一次后仍失败，看板与返回结果会给出明确的 **自愈诊断与补救建议**：
+
+![实机导出完成后的进度看板、自愈诊断与真实落盘文件列表](docs/images/03-progress-completed.png)
 
 ## 安装
 
@@ -305,7 +336,7 @@ uv tool install --reinstall --refresh --from "https://doc.yibeigen.cn/downloads/
 ## 测试
 
 ```bash
-uv run pytest                     # 全量离线测试（151 项）
+uv run pytest                     # 全量离线测试（194 项）
 uv run pytest -m live             # 真实联网冒烟（CSDN/掘金/博客园，需上游引擎）
 ```
 
